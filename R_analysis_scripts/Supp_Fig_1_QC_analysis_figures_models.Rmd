@@ -1,0 +1,344 @@
+---
+title: "Supp_Fig_1_QC_analysis_figures_models"
+author: "Jared G. Young"
+date: "2026-05-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Load Packages 
+```{r, load packages, include=FALSE}
+library(cowplot)
+library(data.table)
+library(dplyr)
+library(emmeans)
+library(forcats)
+library(ggdendro)
+library(ggplot2)
+library(ggpubr)
+library(ggthemes)
+library(gratia)
+library(gridExtra)
+library(lme4)
+library(metagenomeSeq)
+library(mgcv)
+library(mia) # evenness
+library(microbiome)
+library(pairwiseAdonis)
+library(paletteer)
+library(patchwork)
+library(phyloseq)
+library(stringr)
+library(tidyr)
+library(UpSetR)
+library(vegan)
+library(viridis)
+library(viridisLite)
+
+# functions
+source("generate_fill_colors.R")
+source("fix_metadata.R")
+```
+
+
+# Prep ordination and dissimilarity data 
+## Resistome - gene level 
+```{r, include = FALSE}
+# Load ARG data
+arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+# Agglomerate to the gene-group level
+arg_group.ps <- tax_glom(arg.ps, taxrank = "group")
+# TSS normalize 
+arg_group.ps.rel <- transform_sample_counts(arg_group.ps, function(x) x / sum(x) )
+#saveRDS(arg_group.ps.rel,"Git_data/Supp_1_ARG_group_TSS_ps_obj.rds")
+# Distance
+arg_group.dist <- vegdist(t(otu_table(arg_group.ps.rel)), method = "bray")
+#saveRDS(arg_group.dist,"Git_data/Supp_1_ARG_group_bray_dist_TSS.rds")
+## Ordinate
+arg_group.ord <- ordinate(arg_group.ps.rel, method = "NMDS", distance = arg_group.dist, k=8, trymax=100) # best stress = 0.1451733
+#saveRDS(arg_group.ord,"Git_data/Supp_1_ARG_group_bray_ord_TSS.rds")
+
+# Clean env
+#rm(arg.ps, arg_group.ps, arg_group.ps.rel, arg_group.dist, arg_group.ord)
+```
+
+## SNP level - gene group 
+```{r, include = FALSE}
+# Load ARG data
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+# Agglomerate to the gene-group level
+snp_group.ps <- tax_glom(snp.ps, taxrank = "Group")
+# TSS normalize 
+snp_group.ps.rel <- transform_sample_counts(snp_group.ps, function(x) x / sum(x) )
+#saveRDS(snp_group.ps.rel,"Git_data/Supp_1_SNP_group_TSS_ps_obj.rds")
+# Distance
+snp_group.dist <- vegdist(t(otu_table(snp_group.ps.rel)), method = "bray")
+#saveRDS(snp_group.dist,"Git_data/Supp_1_SNP_group_bray_dist_TSS.rds")
+## Ordinate
+snp_group.ord <- ordinate(snp_group.ps.rel, method = "NMDS", distance = snp_group.dist, k=8, trymax=100) # best stress = 0.1166718
+#saveRDS(snp_group.ord,"Git_data/Supp_1_SNP_group_bray_ord_TSS.rds")
+
+# Clean env
+rm(snp.ps, snp_group.ps, snp_group.ps.rel, snp_group.dist, snp_group.ord)
+```
+
+# Load data for plots
+```{r}
+arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+fig_meta <- as.data.frame(as(sample_data(arg.ps),"matrix"))
+rm(arg.ps)
+```
+
+# Plot Figures
+```{r}
+# A - raw read depth as a function of sampling day 
+fig_meta <- fig_meta |>
+  mutate(Seq_batch = fct_recode(Seq_batch, 
+                                "Batch 1" = "batch_1",
+                                "Batch 2" = "batch_2",
+                                "Batch 3" = "batch_3",
+                                "Batch 4" = "batch_4",
+                                "Batch 5" = "batch_5"))
+fig_meta$Total_seq <- as.numeric(fig_meta$Total_seq)
+A <- ggplot(fig_meta, aes(x = Seq_batch, y = Total_seq, fill = Seq_batch_num))+
+  geom_boxplot()+
+  xlab("Sequencing Batch")+
+  ylab("Raw Read Depth")+
+  labs(title = "A")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  labs(fill = "Sequencing Batch")+ 
+  theme(legend.position = "none", axis.text = element_text(size = 12), axis.title = element_text(size = 12))
+A
+
+# B - host read depth as a function of sampling day 
+fig_meta$Host_reads <- as.numeric(fig_meta$Host_reads)
+fig_meta$Host_o_two <- fig_meta$Host_reads / 2
+B <- ggplot(fig_meta, aes(x = Seq_batch, y = Host_o_two, fill = Seq_batch_num))+
+  geom_boxplot()+
+  xlab("Sequencing Batch")+
+  ylab("Host Read Depth")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  labs(fill = "Sequencing Batch")+ 
+  theme(legend.position = "none", axis.text = element_text(size = 12), axis.title = element_text(size = 12))
+
+# C - NMDS ordination of the "gene-level" resistome at the gene-group level as a function of sequencing batch
+arg_bray.ord <- readRDS("Git_data/Supp_1_ARG_group_bray_ord_TSS.rds")
+# Generate centroids and points
+scrs <- scores(arg_bray.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,fig_meta, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Seq_batch, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Seq_batch","oNMDS1","oNMDS2")), by = c("Seq_batch"), sort = FALSE)
+
+# Plot
+C <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Seq_batch))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(shape = Seq_batch, fill = Seq_batch),data = cent, size = 4, color = 'black')+
+  scale_shape_manual(values = c("Batch 1" = 21, "Batch 2" = 22, "Batch 3" = 23, "Batch 4" = 24, "Batch 5" = 25))+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("C")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+
+  labs(shape = "Sequencing Batch")
+C
+rm(arg_bray.ord, scrs, Sample, cent, segs)
+
+# D - NMDS ordination of the "SNP-level" resistome at the gene-group level as a function of sequencing batch 
+snp_bray.ord <- readRDS("Git_data/Supp_1_SNP_group_bray_ord_TSS.rds")
+# Generate centroids and points
+scrs <- scores(snp_bray.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,fig_meta, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Seq_batch, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Seq_batch","oNMDS1","oNMDS2")), by = c("Seq_batch"), sort = FALSE)
+
+# Plot
+D <- 
+  ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Seq_batch))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(shape = Seq_batch, fill = Seq_batch),data = cent, size = 4, color = 'black')+
+  scale_shape_manual(values = c("Batch 1" = 21, "Batch 2" = 22, "Batch 3" = 23, "Batch 4" = 24, "Batch 5" = 25))+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("D")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+
+  labs(shape = "Sequencing Batch")
+D
+rm(snp_bray.ord, scrs, Sample, cent, segs)
+
+# Get legends 
+temp1 <- ggplot(fig_meta, aes(x = Seq_batch, y = Host_o_two, fill = Seq_batch_num))+
+  geom_boxplot()+
+  xlab("Sequencing Batch")+
+  ylab("Host Read Depth")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  labs(fill = "Sequencing Batch")
+L1 <- as_ggplot(ggpubr::get_legend(temp1))
+L2 <- as_ggplot(ggpubr::get_legend(D))
+C <- C + theme(legend.position = "none")
+D <- D + theme(legend.position = "none")
+
+my_layout <- rbind(
+  c(1,1,1,2,2,2,5),
+  c(1,1,1,2,2,2,5),
+  c(3,3,3,4,4,4,6),
+  c(3,3,3,4,4,4,6)
+)
+
+grid.arrange(A,B,C,D,L1,L2, layout_matrix = my_layout)
+```
+
+# Models 
+## Supp 1A - Linear mixed effects model to assess raw read depth 
+```{r}
+# Main Model
+depth_mem1 <- lmer(Total_seq ~ Seq_batch + Treatment + Flock_txt + (1|Lin_day_num), fig_meta)
+# Check model 
+drop1(depth_mem1,test="Chisq")
+# Model VIF
+vif(depth_mem1)
+# Raw Model Output
+depth_mem1
+# Model ANOVA
+car::Anova(depth_mem1,test="Chisq")
+# Model Summary
+summary(depth_mem1)
+# Sequencing batch EMMeans 
+depth_batch_emm <- emmeans(depth_mem1, "Seq_batch")
+depth_batch_emm
+# Batch Pairs 
+pairs(depth_batch_emm)
+# Treatment Pairs
+pairs(depth_treat_emm)
+# Treatment EMMeans
+depth_treat_emm <- emmeans(depth_mem1, "Treatment")
+depth_treat_emm
+# Treatment Pairs
+pairs(depth_treat_emm)
+# Flock EMMeans
+depth_flock_emm <- emmeans(depth_mem1, "Flock_txt")
+depth_flock_emm
+# Flock Pairs
+pairs(depth_flock_emm)
+
+rm(depth_mem1,depth_treat_emm,depth_flock_emm, depth_batch_emm)
+```
+
+## Supp 1B - Linear mixed effects model to assess host read depth 
+```{r}
+# Main Model
+host_mem1 <- lmer(Host_o_two ~ Seq_batch + Treatment + Flock_txt + (1|Lin_day_num), fig_meta)
+# Check model 
+drop1(host_mem1,test="Chisq")
+# Model VIF
+vif(host_mem1)
+# Raw Model Output
+host_mem1
+# Model ANOVA
+car::Anova(host_mem1,test="Chisq")
+# Model Summary
+summary(host_mem1)
+# Sequencing batch EMMeans 
+host_batch_emm <- emmeans(host_mem1, "Seq_batch")
+host_batch_emm
+# Batch Pairs 
+pairs(depth_batch_emm)
+# Treatment Pairs
+pairs(host_treat_emm)
+# Treatment EMMeans
+host_treat_emm <- emmeans(host_mem1, "Treatment")
+host_treat_emm
+# Treatment Pairs
+pairs(host_treat_emm)
+# Flock EMMeans
+host_flock_emm <- emmeans(host_mem1, "Flock_txt")
+host_flock_emm
+# Flock Pairs
+pairs(host_flock_emm)
+
+rm(host_mem1,host_treat_emm,host_flock_emm, host_batch_emm)
+```
+
+## Supp 1C - PERMANOVA model to assess for differences in dissimilarity in gene-level resistome data 
+```{r}
+# Load data
+arggroup_bray.dist <- readRDS("Git_data/Supp_1_ARG_group_bray_dist_TSS.rds")
+arggroup.ps <- readRDS("Git_data/Supp_1_ARG_group_TSS_ps_obj.rds")
+arggroup_df <- as.data.frame(as(sample_data(arggroup.ps),"matrix"))
+
+# Permutests
+## Treatment
+permutest(betadisper(arggroup_bray.dist, arggroup_df$Treatment), pairwise = TRUE)
+## Flock
+permutest(betadisper(arggroup_bray.dist, arggroup_df$Flock_txt), pairwise = TRUE)
+## Sampling Day
+permutest(betadisper(arggroup_bray.dist, arggroup_df$Lin_day_num), pairwise = TRUE)
+## Seq batch
+permutest(betadisper(arggroup_bray.dist, arggroup_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(arggroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, arggroup_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(arggroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, arggroup_df, by = "terms")
+
+rm(arggroup.ps,arggroup_bray.dist,arggroup_df)
+```
+
+## Supp 1D - PERMANOVA model to assess for differences in dissimilarity in SNP-level resistome data 
+```{r}
+# Load data
+snpgroup_bray.dist <- readRDS("Git_data/Supp_1_SNP_group_bray_dist_TSS.rds")
+snpgroup.ps <- readRDS("Git_data/Supp_1_SNP_group_TSS_ps_obj.rds")
+snpgroup_df <- as.data.frame(as(sample_data(snpgroup.ps),"matrix"))
+
+# Permutests
+## Treatment
+permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Treatment), pairwise = TRUE)
+## Flock
+permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Flock_txt), pairwise = TRUE)
+## Sampling Day
+permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Lin_day_num), pairwise = TRUE)
+## Seq batch
+permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(snpgroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snpgroup_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(snpgroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snpgroup_df, by = "terms")
+
+rm(snpgroup.ps,snpgroup_bray.dist,snpgroup_df)
+```
