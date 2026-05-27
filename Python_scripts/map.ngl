@@ -1,0 +1,40 @@
+# ngless script to map metagenomic reads against a species reference database
+# ARGV[1] and ARGV[2] are command line arguments passed to script, see below
+# ARGV[1] is the directory where the input metagenomic fastq files are stored
+# ARGV[2] is a file of file names, with one input file base name per line (such as “sample1” if there were two input files: sample1_R1.fq and sample1_R2.fq)
+
+ngless "1.5"
+import "parallel" version "1.1"
+import "mocat" version "0.0"
+import "samtools" version "0.0"
+
+# ARGV[1]="/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/Host_removal/"
+# ARGV[2]="/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/Host_removal/.../NGLess_sample_names.txt"
+# samples = readlines(ARGV[2])
+# grab one input sample to process
+# sample = lock1(samples)
+# adjust naming scheme as required here:
+# load sample directory
+# input = load_fastq_directory("/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/HostRemoval/NonHostFastq")
+current = run_for_all(readlines("/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/HostRemoval/NonHostFastq/NGLess_sample_names.txt"))
+input = paired('/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/HostRemoval/NonHostFastq/' + current + '.R1.fastq.gz', '/scratch.global/youn2635/Broiler_res_SNP/rarefaction/real_rare_resistome/AMRplusplus/test_results/HostRemoval/NonHostFastq/' + current + '.R2.fastq.gz')
+
+fastaRefDb="/scratch.global/youn2635/Broiler_res_SNP/rarefaction/rare_snp/megares_database_v3.00.fasta"
+
+mapped = map(input, fafile= fastaRefDb, mode_all=True)
+# only keep mappings with at least 97% identity and 45 bp length
+mapped = select(mapped) using |mr|:
+ mr = mr.filter(min_match_size=45, min_identity_pc=97, action={unmatch})
+
+# only keep reads that mapped uniquely (discard multi-mappers)
+mapped_unique = select(mapped, keep_if=[{mapped}, {unique}])
+mapped_unique = samtools_sort(mapped_unique)
+write(mapped_unique, ofile='NGLess_outputs/' + current + '.unique.sorted.bam')
+
+# Get QC
+# write(qcstats({mapping}), ofile='outputs/' + current + 'mapstats.txt')
+
+# collect counts for all files:
+# collect(
+#    counts,
+#    ofile='outputs/counts.txt.gz')
