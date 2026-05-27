@@ -1,0 +1,472 @@
+---
+title: "SNP_fig_2_data_figures_models"
+author: "Jared G. Young"
+date: "2026-05-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Load Packages 
+```{r, load packages, include=FALSE}
+# Used with Bioconductor v3.21
+library(cowplot) #v.1.2.0
+library(data.table) #v.1.17.9
+library(dplyr) #v.1.1.4
+library(emmeans) #v.1.11.2-8
+library(forcats) #v.1.0.1
+library(ggdendro) #v.0.2.0
+library(ggplot2) #v.4.0.1
+library(ggpubr) #v.0.6.2
+library(ggthemes) #v.5.1.0
+library(glmmTMB) #v.1.1.13
+library(gratia) #v.0.11.1
+library(gridExtra) #v.2.3
+library(lme4) #v.1.1-38
+library(metagenomeSeq) #v.1.50.0
+library(mgcv)#v.1.9-3
+library(mia) #v.1.16.0
+library(microbiome) #v.1.30.0
+library(pairwiseAdonis) #v.0.4.1
+library(paletteer) #v.1.6.0
+library(patchwork) #v.1.3.2
+library(phyloseq) #v.1.52.0
+library(reshape2) #v.1.4.4
+library(see) #v.0.12.0
+library(stringr) #v.1.6.0
+library(tidyr) #v.1.3.2
+library(UpSetR) #v.1.4.0
+library(vegan) #v.2.7-2
+library(viridis) #v.0.6.5
+library(viridisLite) #v.0.4.2
+
+# functions
+source("generate_fill_colors.R")
+source("fix_metadata.R")
+```
+
+# Figures
+## Fig. 2A, Resistome-wide SNP Richness
+```{r}
+# load data (Figs A-C)
+snp_meta <- readRDS("Git_data/SNP_alpha_css_meta.rds")
+snp_meta <- snp_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+# Plot
+# Plot
+A <- ggplot(snp_meta, aes(x = Flock_txt, y = SNP_Richness_Mia, fill = Treatment))+
+  geom_boxplot()+
+  xlab("Flock Cycle")+
+  ylab("SNP Richness")+
+  labs(title = "A")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+A
+```
+
+
+## Fig. 2B, Ordination of the resistome by SNPs 
+```{r}
+library(reshape2)
+# Load data
+ARG.ord <- readRDS("Git_data/SNP_bray_ordination_TSS.rds")
+
+# Practice spider plot for NMDS
+scrs <- scores(ARG.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,snp_meta, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Treatment + Flock_txt, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Treatment","Flock_txt","oNMDS1","oNMDS2")), by = c("Treatment","Flock_txt"), sort = FALSE)
+
+# Plot
+B <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(shape = Flock_txt, fill = Treatment),data = cent, size = 4, color = 'black')+
+  scale_shape_manual(values = c("Flock 1" = 21, "Flock 2" = 22, "Flock 3" = 23))+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("B")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+
+  labs(shape = "Flock")
+
+B
+```
+
+## Fig. 2C, Resistome-wide counts of SNPs over time
+```{r}
+C <- ggplot(snp_meta, aes(x = Lin_day_num, y = SNP_CSS_sums, fill = Treatment))+
+  geom_smooth(aes(color = Treatment), se = FALSE)+
+  labs(title = "C")+
+  xlab("Sampling Day")+
+  ylab("SNP read counts")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+C
+```
+
+## Fig. 2D, Resistome-wide SNP Relative Abundance (class level)
+```{r}
+# Load Relative Abundance RDS
+snp.ps.rel.melt <- readRDS("Git_data/SNP_css_class_RelAb_melt_grouped.rds")
+rand_col <- readRDS("Git_data/14_colors_good_contrast.rds")
+snp.ps.rel.melt <- snp.ps.rel.melt |> mutate(Day_txt = case_match(Day_txt, "Day_0" ~ "Day 0", "Day_07" ~ "Day 07", "Day_14" ~ "Day 14", "Day_21" ~ "Day 21", "Day_28" ~ "Day 28", "Day_35" ~ "Day 35"))
+snp.ps.rel.melt <- snp.ps.rel.melt |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+#colors <- trek_pal("lcars_cardassian")
+#colors <- colors[8:21]
+#rand_col <- sample(colors)
+#saveRDS(rand_col, "Data/14_colors_good_contrast.rds")
+# Plot Relative Abundance
+D <- ggplot(snp.ps.rel.melt, aes(x = Day_txt, y = Abundance, fill = Class)) +
+  geom_bar(width=1, position = "fill", stat = "identity") +
+  facet_grid(Treatment ~ Flock_txt, scales = "free_x")+
+  theme(axis.text.x = element_text(angle = 45, vjust = 0.8, hjust=1),
+        legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12)) + 
+  xlab("Day")+
+  ylab("Relative abundance")+
+  labs(title = "D")+
+  labs(fill="Resistance Class")+
+  scale_y_continuous(labels = scales::percent)+
+  scale_fill_manual(values = rand_col)
+
+D
+```
+
+## Merge plots
+```{r}
+# Get legends 
+# Relative abundance legend = 
+my_layout <- rbind(
+  c(1,1,3,3,3),
+  c(1,1,3,3,3),
+  c(2,2,3,3,3),
+  c(2,2,3,3,3),
+  c(4,4,3,3,3),
+  c(4,4,3,3,3)
+)
+
+grid.arrange(A,B,D,C, layout_matrix = my_layout)
+```
+
+# Models
+## Fig 2.A - SNP Richness - LMEM
+```{r, F3A}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
+SNP_treat_emm
+# Treatment Pairs
+pairs(SNP_treat_emm)
+# Flock EMMeans
+SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
+SNP_flock_emm
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+```
+
+# Fig 2.B - PERMANOVA model based on SNP-wide dissimilarity 
+```{r, F3F}
+# Load data
+snp_bray.dist <- readRDS("Git_data/SNP_bray_distances_TSS.rds")
+snp.ps <- readRDS("Git_data/SNP_PS_obj_TSS.rds")
+snp_df <- as.data.frame(as(sample_data(snp.ps),"matrix"))
+
+# Permutests to check dispersion of model parameters
+## Treatment
+permutest(betadisper(snp_bray.dist, snp_df$Treatment), pairwise = TRUE)
+## Flock
+permutest(betadisper(snp_bray.dist, snp_df$Flock_txt), pairwise = TRUE)
+## Sampling Day
+permutest(betadisper(snp_bray.dist, snp_df$Lin_day_num), pairwise = TRUE)
+## Seq batch
+permutest(betadisper(snp_bray.dist, snp_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(snp_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snp_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(snp_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snp_df, by = "terms")
+
+rm(snp.ps,snp_bray.dist,snp_df)
+```
+
+## Fig 2.C - SNP Read Counts - LMEM
+```{r, F3E}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_CSS_sums ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
+SNP_treat_emm
+# Treatment Pairs
+pairs(SNP_treat_emm)
+# Flock EMMeans
+SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
+SNP_flock_emm
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+```
+
+## Statistical analysis of tetracycline SNP relative abundance at the class level
+```{r}
+snp_relab <- readRDS("Git_data/SNP_css_class_RelAb_melt_ungrouped.rds")
+tet_relab <- subset(snp_relab, Class == "Tetracyclines")
+ARG_glmm_out <- glmmTMB(Abundance ~ Treatment + Flock_txt + (1|Seq_batch) + (1|Lin_day_num), data = tet_relab, family = beta_family(link = "logit"))
+# Raw Model Output
+ARG_glmm_out
+# Model ANOVA
+car::Anova(ARG_glmm_out)
+# Model Summary 
+summary(ARG_glmm_out)
+# Treatment EMMeans
+ARG_emm_treat <- emmeans(ARG_glmm_out,"Treatment")
+ARG_emm_treat
+# Treatment Pairwise
+pairs(ARG_emm_treat)
+# Flock EMMeans
+ARG_emm_flock <- emmeans(ARG_glmm_out,"Flock_txt")
+ARG_emm_flock
+# Flock Pairwise
+pairs(ARG_emm_flock)
+
+rm(ARG_glmm_out,ARG_emm_treat,ARG_emm_flock, snp_relab, tet_relab)
+```
+
+# Descriptive Statistics
+## SNP Relative Abundance Class level features 
+```{r}
+# Load ungrouped relative abundance data 
+snp_class.ps.rel.melt <- readRDS("Git_data/SNP_css_class_RelAb_melt_ungrouped.rds")
+# Relative abundance by treatment and class
+class_relab <- snp_class.ps.rel.melt |> group_by(Treatment, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+
+class_relab |>
+  print(n=67)
+
+# relative abundance averages by treatment group, flock cycle, and Class
+otet_relab <- snp_class.ps.rel.melt |> group_by(Treatment, Flock_txt, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+
+otet_relab |>
+  print(n = 177)
+# by flock in high oxytetracycline
+ot_high <- subset(snp_class.ps.rel.melt, Treatment == "Oxytet_High")
+oh_relab <- ot_high |> group_by(Flock_txt, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+oh_relab |> print(n = 138)
+
+# FC1 mean = 6.8% , SD = 2.9%
+# FC2 mean = 12.5%, SD = 4.4%
+# FC3 mean = 10.5%, SD = 3.7%
+rm(ot_high, oh_relab)
+
+# by flock in low oxytetracycline
+ot_low <- subset(snp_class.ps.rel.melt, Treatment == "Oxytet_Low")
+ol_relab <- ot_low |> group_by(Flock_txt, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+ol_relab |> print(n = 138)
+
+# FC1 mean = 7.9% , SD = 2.9%
+# FC2 mean = 9.5%, SD = 2.8%
+# FC3 mean = 8.1%, SD = 3%
+rm(ot_low, ol_relab)
+
+# by flock in low oxytetracycline
+virg <- subset(snp_class.ps.rel.melt, Treatment == "Virginiamycin")
+virg_relab <- virg |> group_by(Flock_txt, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+virg_relab |> print(n = 138)
+
+# FC1 mean = 7.1% , SD = 2.9%
+# FC2 mean = 9.1%, SD = 3.5%
+# FC3 mean = 6.3%, SD = 3.1%
+rm(ot_low, ol_relab)
+
+# by flock in control group 
+ctrl_o <- subset(snp_class.ps.rel.melt, Treatment == "Control")
+ct_relab <- ctrl_o |> group_by(Flock_txt, Class)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance))
+# FC1 mean = 4.9% , SD = 1.5%
+# FC2 mean = 5.1%, SD = 2.5%
+# FC3 mean = 3.5%, SD = 1.3%
+
+ct_relab |> print(n = 138)
+rm(ctrl_o, ct_relab)
+
+# tetracycline only relative abundance by treatment group
+tet_only <- subset(snp_class.ps.rel.melt, Class == "Tetracyclines")
+tet_relab <- tet_only |> group_by(Treatment)|> 
+  summarise(mean_rel = mean(Abundance),
+            rel_SD = sd(Abundance)) 
+tet_relab
+rm(tet_only, tet_relab)
+
+# Overall relative abundance (average per sample)
+overall_relab <- snp_class.ps.rel.melt |> group_by(Class)|>
+  summarise(mean = mean(Abundance),
+            SD = sd(Abundance))
+overall_relab |> print(n = 43)
+rm(overall_relab)
+```
+
+## Abundance of SNPs in different resistome features 
+```{r}
+# load SNP data
+snp_data <- read.csv("Data/utd_ARG_SNP_count_matrix.csv")
+snp_ann <- snp_data$SNP_accession
+snp_data$SNP_accession <- NULL
+snp_counts <- rowSums(snp_data)
+count_table <- as.data.frame(cbind(snp_ann,snp_counts))
+count_table <- count_table |>
+  separate_wider_delim(
+    cols = snp_ann,
+    delim = "|",
+    names = c("Index_Accession","Type","Class","Mechanism","Group","Acc","SNP")
+  )
+count_table$snp_counts <- as.numeric(snp_counts)
+cg_counts <- count_table |> group_by(Class,Group)|>
+  summarize(Count = sum(snp_counts))
+# Look at unique accessions and SNPs
+as_counts <- count_table |> group_by(Class,Mechanism,Group,Acc,SNP)|>
+  summarize(Count = sum(snp_counts))
+# Count distinct features 
+a_table <- as_counts |> group_by(Class)|>
+  summarise(N_Mech = n_distinct(Mechanism),
+            N_Grp = n_distinct(Group),
+            N_acc = n_distinct(Acc),
+            N_SNP = n_distinct(SNP))
+# Class-level SNP rate
+a_table$SNP_rate <- a_table$N_SNP/a_table$N_acc
+a_table |> arrange(desc(SNP_rate)) |>
+  flextable::flextable()|>
+  flextable::bg(bg = "white", part = "all")|>
+  flextable::autofit() |>                     
+  flextable::save_as_image(path = "Data/Class_snp_rates_per_acc.png")
+
+# View distinct features
+print(a_table, n = 43)
+# Tetracycline = 6 mechanisms, 29 groups, 185 distinct accessions, 2332 SNPs
+
+# most common classes
+ctable <- cg_counts |> group_by(Class) |> 
+  summarise(Count = sum(Count))
+ctable |> arrange(desc(Count))
+## Drug and biocide resistance = 2380983
+## Oxazolidinone = 2071007
+## MLS = 1132111
+## Aminoglycosides = 1093495
+## Tetracyclines = 474196
+
+# Proportions
+sum(cg_counts$Count)
+cg_counts$Proportion <- cg_counts$Count / 8295190
+cg_prop <- cg_counts |> group_by(Class)|>
+  summarise(Prop = sum(Proportion))
+cg_prop |> arrange(desc(Prop))|>
+  flextable::flextable()|>
+  flextable::bg(bg = "white", part = "all")|>
+  flextable::autofit() |>                     
+  flextable::save_as_image(path = "Data/SNP_Resistome_class_proportions.png")
+cg_prop |> arrange(desc(Prop))
+## DNB = 28.7%
+## Ox = 25.0%
+## MLS = 13.6%
+## Amino = 13.2%
+## Tet = 5.72%
+## Aminoglycosides
+amino <- cg_counts[cg_counts$Class == "Aminoglycosides",]
+amino |> group_by(Group) |> arrange(desc(Count))
+## A16S 635461
+## RRS - 244833
+## RRSA - 134917
+# The most abundant aminoglycoside groups were AS16, RRS, and ANT3-DPRIME
+
+## betalactams
+beta <- cg_counts[cg_counts$Class == "betalactams",]
+beta |> group_by(Group) |> arrange(desc(Count))
+### CTX = 10256
+### GES = 6498
+### PBP2 = 3592
+
+## Drug and biocide resistance
+DNB <- cg_counts[cg_counts$Class == "Drug_and_biocide_resistance",]
+DNB |> group_by(Group) |> arrange(desc(Count))
+### QACD = 2266929
+### QACC = 17424
+### EVGS = 11080
+### GADX = 10501
+
+## MLS
+MLS <- cg_counts[cg_counts$Class == "MLS", ]
+MLS |> group_by(Group) |> arrange(desc(Count))
+### MLS23S = 863217
+### LNUG = 91815
+### LNUC = 43941
+### LSA = 26903
+### ERMC = 17376
+
+## Tetracyclines
+TET <- cg_counts[cg_counts$Class == "Tetracyclines",]
+TET |> group_by(Group) |> arrange(desc(Count))
+### TETL = 240221
+### TET16S = 60215
+### TET33 = 55179
+### TETM = 32472
+### TETK = 27721
+### TET44 = 19265
+### TETZ = 10072
+
+rm(amino,snp_data,beta,cg_counts,count_table,MLS,TET,DNB,ctable, snp_ann,snp_counts,a_table,as_counts)
+```

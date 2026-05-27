@@ -1,0 +1,397 @@
+---
+title: "Tet_Fig3_ARG_SNP_comp_figures_models"
+author: "Jared G. Young"
+date: "2026-05-24"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Load packages
+```{r, load packages, include=FALSE}
+# Used with Bioconductor v3.21
+library(cowplot) #v.1.2.0
+library(data.table) #v.1.17.9
+library(dplyr) #v.1.1.4
+library(emmeans) #v.1.11.2-8
+library(forcats) #v.1.0.1
+library(ggdendro) #v.0.2.0
+library(ggplot2) #v.4.0.1
+library(ggpubr) #v.0.6.2
+library(ggthemes) #v.5.1.0
+library(glmmTMB) #v.1.1.13
+library(gratia) #v.0.11.1
+library(gridExtra) #v.2.3
+library(lme4) #v.1.1-38
+library(metagenomeSeq) #v.1.50.0
+library(mgcv)#v.1.9-3
+library(mia) #v.1.16.0
+library(microbiome) #v.1.30.0
+library(pairwiseAdonis) #v.0.4.1
+library(paletteer) #v.1.6.0
+library(patchwork) #v.1.3.2
+library(phyloseq) #v.1.52.0
+library(reshape2) #v.1.4.4
+library(see) #v.0.12.0
+library(stringr) #v.1.6.0
+library(tidyr) #v.1.3.2
+library(UpSetR) #v.1.4.0
+library(vegan) #v.2.7-2
+library(viridis) #v.0.6.5
+library(viridisLite) #v.0.4.2
+```
+
+# Load data
+```{r}
+# Load gene-level Tet data
+arg_meta <- readRDS("Git_data/TET_ARG_alpha_css_meta.rds")
+arg_meta <- arg_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+# Load SNP-level Tet data
+snp_meta <- readRDS("Git_data/TET_SNP_alpha_css_meta.rds")
+snp_meta <- snp_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+```
+
+# Plot Figures 
+## Fig. 3A. Richness of Tetracycline Accessions 
+```{r}
+A <- ggplot(arg_meta, aes(x = Flock_txt, y = ARG_Tet_Richness_Mia, fill = Treatment))+
+  geom_boxplot()+
+  xlab("Flock Cycle")+
+  ylab("Tetracycline Acc. Richness")+
+  labs(title = "A")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  theme(legend.position = "none", 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+A
+```
+
+## Fig. 3B. Richness of Tetracycline SNPs 
+```{r}
+B <- ggplot(snp_meta, aes(x = Flock_txt, y = SNP_Tet_Richness_Mia, fill = Treatment))+
+  geom_boxplot()+
+  xlab("Flock Cycle")+
+  ylab("Tetracycline SNP Richness")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  theme(legend.position = "none", 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+B
+```
+
+## Fig. 3C. CSS normalized read depth of tetracycline ARGs 
+```{r}
+C <- ggplot(arg_meta, aes(x = Lin_day_num, y = ARG_tet_sums, fill = Treatment))+
+  geom_smooth(aes(color = Treatment), se = FALSE)+
+  xlab("Sampling Day")+
+  ylab("Tetracycline Acc. read counts")+
+  labs(title = "C")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  theme(legend.position = "none", 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+C
+```
+
+## Fig. 3D. CSS normalized read depth of tetracycline SNPs 
+```{r}
+D <- ggplot(snp_meta, aes(x = Lin_day_num, y = SNP_tet_sums, fill = Treatment))+
+  geom_smooth(aes(color = Treatment), se = FALSE)+
+  xlab("Sampling Day")+
+  ylab("Tetracycline SNP read counts")+
+  labs(title = "D")+
+  scale_fill_okabeito()+  
+  scale_color_okabeito()+
+  theme(legend.position = "none", 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+D
+```
+
+## Fig. 3E. ARG ordination by tetracycline accessions 
+```{r}
+Tet_bray.ord <- readRDS("Git_data/TET_ARG_bray_ordination_TSS.rds")
+# Generate centroids and points
+scrs <- scores(Tet_bray.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,arg_meta, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Treatment + Flock_txt, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Treatment","Flock_txt","oNMDS1","oNMDS2")), by = c("Treatment","Flock_txt"), sort = FALSE)
+
+# Plot
+E <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(shape = Flock_txt, fill = Treatment),data = cent, size = 4, color = 'black')+
+  scale_shape_manual(values = c("Flock 1" = 21, "Flock 2" = 22, "Flock 3" = 23))+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("E")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+
+  labs(shape = "Flock")
+E
+#rm(Tet_bray.ord, scrs, Sample, cent, segs)
+```
+
+## Fig. 3F. Ordination by Tetracycline SNPs  
+```{r}
+# Load data
+Tet_bray.ord <- readRDS("Git_data/TET_SNP_bray_ordination_TSS.rds")
+# Generate centroids and points
+scrs <- scores(Tet_bray.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,snp_meta, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Treatment + Flock_txt, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Treatment","Flock_txt","oNMDS1","oNMDS2")), by = c("Treatment","Flock_txt"), sort = FALSE)
+
+# Plot
+F1 <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(shape = Flock_txt, fill = Treatment),data = cent, size = 4, color = 'black')+
+  scale_shape_manual(values = c("Flock 1" = 21, "Flock 2" = 22, "Flock 3" = 23))+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("F")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+
+  labs(shape = "Flock")
+F1
+rm(Tet_bray.ord, scrs, Sample, cent, segs)
+```
+
+## Get Legends for composite 
+```{r}
+# 9. Get Boxplot Legend (same for all boxplots)
+T1 <- ggplot(arg_meta, aes(x = Flock_txt, y = ARG_tet_sums, fill = Treatment))+
+  geom_boxplot()+
+  xlab("Flock Cycle")+
+  ylab("ARG read counts")+
+  labs(title = "D")+
+  scale_fill_okabeito()
+L1 <- as_ggplot(ggpubr::get_legend(T1))
+
+# 10. Get geom smooth legend (same for D and H)
+T2 <- ggplot(arg_meta, aes(x = Lin_day_num, y = ARG_tet_sums, fill = Treatment))+
+  geom_smooth(aes(color = Treatment))+
+  xlab("Flock Cycle")+
+  ylab("ARG read counts")+
+  labs(title = "D")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()
+L2 <- as_ggplot(ggpubr::get_legend(T2))
+L3 <- as_ggplot(ggpubr::get_legend(F1))
+E <- E + theme(legend.position = "none")
+F1 <- F1 + theme(legend.position = "none")
+```
+
+## Merge plots into composite
+```{r}
+my_layout <- rbind(
+  c(1,1,1,2,2,2,7),
+  c(1,1,1,2,2,2,7),
+  c(3,3,3,4,4,4,8),
+  c(3,3,3,4,4,4,8),
+  c(5,5,5,6,6,6,9),
+  c(5,5,5,6,6,6,9)
+)
+grid.arrange(A,B,C,D,E,F1,L1,L2,L3, layout_matrix = my_layout)
+```
+
+# Models 
+## Fig. 3A - ARG Tetracycline Acc Richness - LMEM
+```{r, F4A}
+# Main Model
+ARG_rich_mem1 <- lmer(ARG_Tet_Richness_Mia ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), arg_meta)
+# Check model 
+drop1(ARG_rich_mem1,test="Chisq")
+# Model VIF
+vif(ARG_rich_mem1)
+# Raw Model Output
+ARG_rich_mem1
+# Model ANOVA
+car::Anova(ARG_rich_mem1,test="Chisq")
+# Model Summary
+summary(ARG_rich_mem1)
+# Treatment EMMeans
+ARG_treat_emm <- emmeans(ARG_rich_mem1, "Treatment")
+ARG_treat_emm
+# Treatment Pairs
+pairs(ARG_treat_emm)
+# Flock EMMeans
+ARG_flock_emm <- emmeans(ARG_rich_mem1, "Flock_txt")
+ARG_flock_emm
+# Flock Pairs
+pairs(ARG_flock_emm)
+
+rm(ARG_rich_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+
+## Fig. 3B - SNP Tetracycline Richness - LMEM
+```{r, F4B}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_Tet_Richness_Mia ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
+SNP_treat_emm
+# Treatment Pairs
+pairs(SNP_treat_emm)
+# Flock EMMeans
+SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
+SNP_flock_emm
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+```
+
+
+## Fig 4.C - ARG CSS normalized Tetracycline Read Counts - LMEM
+```{r, F4C}
+# Main Model
+ARG_rich_mem1 <- lmer(ARG_tet_sums ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), arg_meta)
+# Check model 
+drop1(ARG_rich_mem1,test="Chisq")
+# Model VIF
+vif(ARG_rich_mem1)
+# Raw Model Output
+ARG_rich_mem1
+# Model ANOVA
+car::Anova(ARG_rich_mem1,test="Chisq")
+# Model Summary
+summary(ARG_rich_mem1)
+# Treatment EMMeans
+ARG_treat_emm <- emmeans(ARG_rich_mem1, "Treatment")
+ARG_treat_emm
+# Treatment Pairs
+pairs(ARG_treat_emm)
+# Flock EMMeans
+ARG_flock_emm <- emmeans(ARG_rich_mem1, "Flock_txt")
+ARG_flock_emm
+# Flock Pairs
+pairs(ARG_flock_emm)
+
+rm(ARG_rich_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+
+## Fig 4.D - SNP CSS normalized Tetracycline Read Counts - LMEM
+```{r, F4D}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_tet_sums ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
+SNP_treat_emm
+# Treatment Pairs
+pairs(SNP_treat_emm)
+# Flock EMMeans
+SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
+SNP_flock_emm
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+```
+
+
+## Fig. 3E - Resistome dissimilarity by tetracycline accessions - PERMANOVA
+```{r, F4G}
+# Load data
+tetA_bray.dist <- readRDS("Git_data/TET_ARG_bray_distances_TSS.rds")
+tetA.ps <- readRDS("Git_data/TET_ARG_PS_obj_TSS.rds")
+tetA_df <- as.data.frame(as(sample_data(tetA.ps),"matrix"))
+
+# Permutests
+## Treatment
+permutest(betadisper(tetA_bray.dist, tetA_df$Treatment), pairwise = TRUE)
+## Flock
+permutest(betadisper(tetA_bray.dist, tetA_df$Flock_txt), pairwise = TRUE)
+## Sampling Day
+permutest(betadisper(tetA_bray.dist, tetA_df$Lin_day_num), pairwise = TRUE)
+## Seq batch
+permutest(betadisper(tetA_bray.dist, tetA_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(tetA_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, tetA_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(tetA_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, tetA_df, by = "terms")
+
+rm(tetA.ps,tetA_bray.dist,tetA_df)
+```
+
+## Fig. 3F - Permanova for Tetracycline SNP Dissimilarity 
+```{r, F4H}
+# Load data
+tetS_bray.dist <- readRDS("Git_data/TET_SNP_bray_distances_TSS.rds")
+tetS.ps <- readRDS("Git_data/TET_SNP_PS_obj_TSS.rds")
+tetS_df <- as.data.frame(as(sample_data(tetS.ps),"matrix"))
+
+# Permutests
+## Treatment
+permutest(betadisper(tetS_bray.dist, tetS_df$Treatment), pairwise = TRUE)
+## Flock
+permutest(betadisper(tetS_bray.dist, tetS_df$Flock_txt), pairwise = TRUE)
+## Sampling Day
+permutest(betadisper(tetS_bray.dist, tetS_df$Lin_day_num), pairwise = TRUE)
+## Seq batch
+permutest(betadisper(tetS_bray.dist, tetS_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(tetS_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, tetS_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(tetS_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, tetS_df, by = "terms")
+
+rm(tetS.ps,tetS_bray.dist,tetS_df)
+```

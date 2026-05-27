@@ -1,0 +1,392 @@
+---
+title: "Generate_study_data_metrics"
+author: "Jared G. Young"
+date: "2026-05-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# This script is for generating Study Data Metrics used in the poulty publication
+This script will generate data for main statistics/figures included in this publication, as well as for supplemental documents. 
+
+# Load Packages 
+```{r, load packages, include=FALSE}
+# Used with Bioconductor v3.21
+library(cowplot) #v.1.2.0
+library(data.table) #v.1.17.9
+library(dplyr) #v.1.1.4
+library(emmeans) #v.1.11.2-8
+library(forcats) #v.1.0.1
+library(ggdendro) #v.0.2.0
+library(ggplot2) #v.4.0.1
+library(ggpubr) #v.0.6.2
+library(ggthemes) #v.5.1.0
+library(glmmTMB) #v.1.1.13
+library(gratia) #v.0.11.1
+library(gridExtra) #v.2.3
+library(lme4) #v.1.1-38
+library(metagenomeSeq) #v.1.50.0
+library(mgcv)#v.1.9-3
+library(mia) #v.1.16.0
+library(microbiome) #v.1.30.0
+library(pairwiseAdonis) #v.0.4.1
+library(paletteer) #v.1.6.0
+library(patchwork) #v.1.3.2
+library(phyloseq) #v.1.52.0
+library(reshape2) #v.1.4.4
+library(see) #v.0.12.0
+library(stringr) #v.1.6.0
+library(tidyr) #v.1.3.2
+library(UpSetR) #v.1.4.0
+library(vegan) #v.2.7-2
+library(viridis) #v.0.6.5
+library(viridisLite) #v.0.4.2
+
+# functions
+source("generate_fill_colors.R")
+source("fix_metadata.R")
+```
+
+## Figure 1: Gene-level Resistome analysis
+Richness, relative abudance, CSS-normalized resistome-wide counts, and relative abundance were all included in figure 1. Resistome Shannon's diversity and Evenness are included in supplemental file ___. 
+
+### ARG Data Load
+```{r, load data, include=FALSE}
+# ARG data: 
+# read in AMR count matrix
+source("fix_metadata.R")
+amr_data <- read.table('Git_data/acc_ngless_SNPconfirmed_AMR_analytic_matrix.csv', header=T, row.names=1, sep=',', quote = "")
+# convert this into an 'otu_table' format required for phyloseq
+amr_data <- otu_table(amr_data, taxa_are_rows = T)
+
+#read in gene annotations
+annotations <- read.table('Git_data/acc_megares_annotations_v3.00.csv', header=T, row.names=1, sep=",", quote = "")
+#convert this into a 'taxonomy table' format required for phyloseq
+annotations <- tax_table(as.matrix(annotations))
+
+# read in TE metadata
+amr_metadata <- read.table('Git_data/utd_Poultry_metadata_2025.csv', header=T, sep=',', row.names = 1, quote = "")
+# convert to 'sample_data' format for phyloseq
+amr_metadata <- fix_metadata(amr_metadata)
+amr_metadata <- sample_data(amr_metadata)
+
+# merge the annotations, the count matrix, and metadata into a phyloseq object
+amr.ps <- merge_phyloseq(amr_data, annotations, amr_metadata)
+# Set seed to make analysis reproducible 
+set.seed(123)
+
+#saveRDS(amr.ps,"Git_data/raw_AMR_PS_obj.rds")
+```
+
+### ARG Data Prep: Get alpha diversity data
+Note: Richness and CSS normalized read counts used in publication analysis, diversity and evenness included in supplemental file ___. 
+```{r}
+# Data needed 
+## Alpha indicies: Richness, Shannons diversity, Evenness 
+### Try another evenness approach - MIA alpha diversity approach works 
+library(mia)
+amr.se <- convertFromPhyloseq(amr.ps)
+even_ind <- addAlpha(amr.se, assay.type = "counts", index = c("pielou_evenness","shannon_diversity","observed_richness"))
+ind_metadata <- colData(even_ind)
+ind_metadata <- as.data.frame(ind_metadata)
+amr_alpha_meta <- as(sample_data(amr.ps),"data.frame")
+
+arg_df <- ind_metadata[,c("Sample","pielou_evenness","shannon_diversity","observed_richness")]
+names(arg_df)[names(arg_df) == "pielou_evenness"] <- "ARG_Pielou_Mia"
+names(arg_df)[names(arg_df) == "shannon_diversity"] <- "ARG_Shannon_Mia"
+names(arg_df)[names(arg_df) == "observed_richness"] <- "ARG_Richness_Mia"
+
+amr_alpha_meta <- dplyr::left_join(amr_alpha_meta, arg_df, by = "Sample")
+
+# Normalize counts (Normalization method - start with CSS first Xia 2023) 
+arg.metaseq <- phyloseq_to_metagenomeSeq(amr.ps)
+arg_css.metaseq <- cumNorm(arg.metaseq,p=cumNormStat(arg.metaseq))
+CSS_arg_counts <- MRcounts(arg_css.metaseq, norm = TRUE)
+arg_css.ps <- merge_phyloseq(otu_table(CSS_arg_counts, taxa_are_rows = TRUE),sample_data(amr.ps),tax_table(amr.ps))
+rm(arg.metaseq, arg_css.metaseq,CSS_arg_counts, amr.se, even_ind, ind_metadata, arg_df)
+
+# Save normalized data as an .RDS object for loading later
+#saveRDS(arg_css.ps,"Git_data/CSS_ARG_PS_obj.rds")
+
+# Save normalized counts
+css_table <- as.data.frame(otu_table(arg_css.ps))
+CSS_ARG_sums <- colSums(css_table)
+CSS_ARG_sums <- as.data.frame(CSS_ARG_sums)
+CSS_ARG_sums$Sample <- colnames(css_table)
+amr_alpha_meta <- dplyr::left_join(amr_alpha_meta, CSS_ARG_sums, by = "Sample")
+rm(css_table, CSS_ARG_sums, arg_css.ps) # clean environment
+
+# Save resistome level alpha data
+#saveRDS(amr_alpha_meta, "Git_data/ARG_alpha_css_meta.rds")
+```
+
+### ARG Data Prep: Get beta diversity metrics and relative abundance 
+#### Beta diversity 
+```{r}
+# Data needed: Ordination: Bray-curtis dissimilarity (proportional normalization)(.dist), Oridnation for NMDS (.ord) 
+
+# Transform data via total sum scaling:
+## Used for relative abundance, bray-curtis dissimilarity, NMDS ordination 
+ARG.ps.rel <- transform_sample_counts(amr.ps, function(x) x / sum(x) )
+
+## Distance
+ARG_bray.dist <- vegdist(t(otu_table(ARG.ps.rel)), method = "bray")
+#saveRDS(ARG_bray.dist,"Git_data/ARG_bray_distances_TSS.rds")
+## Ordinate
+ARG_bray.ord <- ordinate(ARG.ps.rel, method = "NMDS", distance = ARG_bray.dist, k=8, trymax=100)
+# beststress = 0.1582864
+#saveRDS(ARG_bray.ord,"Git_data/ARG_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(ARG.ps.rel,"Git_data/ARG_acc_PS_obj_TSS.rds")
+rm(amr.ps,ARG.ps.rel,ARG_bray.dist,amr_data,annotations,amr_alpha_meta,amr_metadata, ARG_bray.ord)
+```
+
+### Relative abundance 
+```{r}
+# Load CSS normalized data
+arg_css.ps <- readRDS("Git_data/CSS_ARG_PS_obj.rds")
+
+# Calculate Relative Abundance
+arg_css_class.ps <- tax_glom(arg_css.ps, taxrank = "class")
+#taxa_sums(snp_css_group.ps)
+arg_class.ps.rel <- transform_sample_counts(arg_css_class.ps, function(x) x / sum(x) )
+arg_class.ps.rel.melt <- psmelt(arg_class.ps.rel)     
+arg_class.ps.rel.melt <- arg_class.ps.rel.melt |>
+  group_by(class)  
+
+# Save raw relative abundance for model testing 
+#saveRDS(arg_class.ps.rel.melt,"Git_data/ARG_css_class_RelAb_melt_ungrouped.rds")
+
+# group low abundance classes for plotting
+arg_class.ps.rel.melt$class[arg_class.ps.rel.melt$Abundance < 0.05] <- "Others (<5%)"
+
+# Save grouped relative abundance for figure 
+#saveRDS(arg_class.ps.rel.melt,"Git_data/ARG_css_class_RelAb_melt_grouped.rds")
+rm(arg_css.ps,arg_css_class.ps,arg_class.ps.rel,arg_class.ps.rel.melt)
+```
+
+## Figure 2: SNP-level Resistome analysis
+### Load data: 
+```{r, load data, include=FALSE}
+# SNP data: 
+source("fix_metadata.R")
+
+# read in SNP AMR count matrix
+snp_data <- read.table('Git_data/utd_ARG_SNP_count_matrix.csv', header=T, row.names=1, sep=',', quote = "")
+# convert this into an 'otu_table' format required for phyloseq
+snp_data <- otu_table(snp_data, taxa_are_rows = T)
+
+#read in gene annotations
+annotations <- read.table('Git_data/utd_ARG_SNP_annotations.csv', header=T, row.names=1, sep=",", quote = "")
+#convert this into a 'taxonomy table' format required for phyloseq
+annotations <- tax_table(as.matrix(annotations))
+
+# read in TE metadata
+snp_metadata <- read.table('Git_data/utd_Poultry_metadata_2025.csv', header=T, sep=',', row.names = 1, quote = "")
+# convert to 'sample_data' format for phyloseq
+snp_metadata <- fix_metadata(snp_metadata)
+snp_metadata <- sample_data(snp_metadata)
+
+# merge the annotations, the count matrix, and metadata into a phyloseq object
+snp.ps <- merge_phyloseq(snp_data, annotations, snp_metadata)
+# Set seed to make analysis reproducible 
+set.seed(123)
+
+#saveRDS(snp.ps,"Git_data/raw_SNP_PS_obj.rds")
+```
+
+### Get alpha diversity and CSS counts 
+```{r}
+# Data needed 
+## Alpha indicies: Richness, Shannons diversity, Evenness 
+### Try another evenness approach
+library(mia)
+snp.se <- convertFromPhyloseq(snp.ps)
+even_ind <- addAlpha(snp.se, assay.type = "counts", index = c("pielou_evenness","shannon_diversity","observed_richness"))
+snp_ind_metadata <- colData(even_ind)
+snp_ind_metadata <- as.data.frame(snp_ind_metadata)
+## remove data
+rm(snp.se,even_ind)
+
+snp_alpha_meta <- as(sample_data(snp.ps),"data.frame")
+
+snp_df <- snp_ind_metadata[,c("Sample","pielou_evenness","shannon_diversity","observed_richness")]
+names(snp_df)[names(snp_df) == "pielou_evenness"] <- "SNP_Pielou_Mia"
+names(snp_df)[names(snp_df) == "shannon_diversity"] <- "SNP_Shannon_Mia"
+names(snp_df)[names(snp_df) == "observed_richness"] <- "SNP_Richness_Mia"
+
+snp_alpha_meta <- dplyr::left_join(snp_alpha_meta, snp_df, by = "Sample")
+
+# Normalize counts (Normalization method - start with CSS first Xia 2023) (done)
+snp.metaseq <- phyloseq_to_metagenomeSeq(snp.ps)
+snp_css.metaseq <- cumNorm(snp.metaseq,p=cumNormStat(snp.metaseq))
+CSS_snp_counts <- MRcounts(snp_css.metaseq, norm = TRUE)
+snp_css.ps <- merge_phyloseq(otu_table(CSS_snp_counts, taxa_are_rows = TRUE),sample_data(snp.ps),tax_table(snp.ps))
+rm(snp.metaseq, snp_css.metaseq,CSS_snp_counts) # clean environment
+
+## save CSS SNP counts 
+#saveRDS(snp_css.ps,"Git_data/CSS_SNP_PS_obj.rds")
+
+### Save Normalized SNP counts (done)
+css_table <- as.data.frame(otu_table(snp_css.ps))
+SNP_CSS_sums <- colSums(css_table)
+SNP_CSS_sums <- as.data.frame(SNP_CSS_sums)
+SNP_CSS_sums$Sample <- colnames(css_table)
+snp_alpha_meta <- dplyr::left_join(snp_alpha_meta, SNP_CSS_sums, by = "Sample")
+
+# save SNP metadata
+#saveRDS(snp_alpha_meta, "Git_data/SNP_alpha_css_meta.rds")
+
+rm(css_table,SNP_CSS_sums, snp_metadata, snp_ind_metadata, snp_df, snp_css.ps, snp_alpha_meta) # clean environment
+```
+
+### Get beta diversity 
+```{r}
+# Data needed: Ordination: Bray-curtis dissimilarity (proportional normalization)(.dist), Oridnation for NMDS (.ord) 
+
+# Transform data:
+SNP.ps.rel <- transform_sample_counts(snp.ps, function(x) x / sum(x) )
+## Distance
+SNP_bray.dist <- vegdist(t(otu_table(SNP.ps.rel)), method = "bray")
+#saveRDS(SNP_bray.dist,"Git_data/SNP_bray_distances_TSS.rds")
+## Ordinate
+SNP_bray.ord <- ordinate(SNP.ps.rel, method = "NMDS", distance = SNP_bray.dist, k=8, trymax=100)
+# beststress = 0.1633495
+#saveRDS(SNP_bray.ord,"Git_data/SNP_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(SNP.ps.rel,"Git_data/SNP_PS_obj_TSS.rds")
+rm(snp.ps,SNP.ps.rel,SNP_bray.dist,SNP_bray.ord,annotations,snp_data,snp_metadata)
+```
+
+### Get relative abundance
+```{r}
+# Load CSS normalized data
+snp_css.ps <- readRDS("Git_data/CSS_SNP_PS_obj.rds")
+# Calculate Relative Abundance
+snp_css_class.ps <- tax_glom(snp_css.ps, taxrank = "Class")
+#taxa_sums(snp_css_group.ps)
+snp_class.ps.rel <- transform_sample_counts(snp_css_class.ps, function(x) x / sum(x) )
+snp_class.ps.rel.melt <- psmelt(snp_class.ps.rel)     
+snp_class.ps.rel.melt <- snp_class.ps.rel.melt |>
+  group_by(Class)  
+
+# Save ungrouped relative abundance data for stats analysis
+#saveRDS(snp_class.ps.rel.melt,"Git_data/SNP_css_class_RelAb_melt_ungrouped.rds")
+
+# Group least abundant features 
+snp_class.ps.rel.melt$Class[snp_class.ps.rel.melt$Abundance < 0.05] <- "Others (<5%)"
+# Save grouped relative abundance for plotting 
+#saveRDS(snp_class.ps.rel.melt,"Git_data/SNP_css_class_RelAb_melt_grouped.rds")
+
+# Clean environment
+rm(snp_css.ps,snp_css_class.ps,snp_class.ps.rel,snp_class.ps.rel.melt)
+```
+
+## Figure 3: Tetracycline level Gene and SNP resistome comparisons 
+### Get alpha diversity and normalized counts 
+#### Gene level
+```{r}
+amr.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+amr_tet.ps <- subset_taxa(amr.ps, class == "Tetracyclines")
+amr.se <- convertFromPhyloseq(amr_tet.ps)
+even_ind <- addAlpha(amr.se, assay.type = "counts", index = c("pielou_evenness","shannon_diversity","observed_richness"))
+ind_metadata <- colData(even_ind)
+ind_metadata <- as.data.frame(ind_metadata)
+
+arg_tet_df <- ind_metadata[,c("Sample","pielou_evenness","shannon_diversity","observed_richness")]
+names(arg_tet_df)[names(arg_tet_df) == "pielou_evenness"] <- "ARG_Tet_Pielou_Mia"
+names(arg_tet_df)[names(arg_tet_df) == "shannon_diversity"] <- "ARG_Tet_Shannon_Mia"
+names(arg_tet_df)[names(arg_tet_df) == "observed_richness"] <- "ARG_Tet_Richness_Mia"
+
+arg_tet_meta <- as(sample_data(amr.ps),"data.frame")
+
+arg_tet_alpha_meta <- dplyr::left_join(arg_tet_meta, arg_tet_df, by = "Sample")
+## save test data
+rm(amr.se,amr.ps,amr_data,annotations,even_ind,amr_tet.ps,amr_metadata)
+
+### Normalized Tet counts
+arg_css.ps <- readRDS("Git_data/CSS_ARG_PS_obj.rds")
+tet_arg_css.ps <- subset_taxa(arg_css.ps, class == "Tetracyclines")
+tet_table <- otu_table(tet_arg_css.ps)
+tet_table <- as.data.frame(tet_table)
+ARG_tet_sums <- colSums(tet_table)
+ARG_tet_sums <- as.data.frame(ARG_tet_sums)
+ARG_tet_sums$Sample <- colnames(tet_table)
+amr_alpha_meta <- dplyr::left_join(arg_tet_alpha_meta, ARG_tet_sums, by = "Sample")
+# Save data 
+saveRDS(amr_alpha_meta, "Git_data/TET_ARG_alpha_css_meta.rds")
+# Clean env 
+rm(tet_arg_css.ps,tet_table,ARG_tet_sums) # clean environment
+```
+
+#### SNP level 
+```{r}
+# Load data
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+snp_tet.ps <- subset_taxa(snp.ps, Class == "Tetracyclines")
+snp.se <- convertFromPhyloseq(snp_tet.ps)
+even_ind <- addAlpha(snp.se, assay.type = "counts", index = c("pielou_evenness","shannon_diversity","observed_richness"))
+snp_ind_metadata <- colData(even_ind)
+snp_ind_metadata <- as.data.frame(snp_ind_metadata)
+
+snp_tet_df <- snp_ind_metadata[,c("Sample","pielou_evenness","shannon_diversity","observed_richness")]
+names(snp_tet_df)[names(snp_tet_df) == "pielou_evenness"] <- "SNP_Tet_Pielou_Mia"
+names(snp_tet_df)[names(snp_tet_df) == "shannon_diversity"] <- "SNP_Tet_Shannon_Mia"
+names(snp_tet_df)[names(snp_tet_df) == "observed_richness"] <- "SNP_Tet_Richness_Mia"
+
+snp_tet_meta <- as(sample_data(snp.ps),"data.frame")
+
+snp_tet_alpha_meta <- dplyr::left_join(snp_tet_meta, snp_tet_df, by = "Sample")
+
+
+## save test data
+rm(snp.se,snp.ps,snp_data,annotations,even_ind,snp_tet.ps,snp_metadata)
+
+### Normalized Tet counts
+snp_css.ps <- readRDS("Git_data/CSS_SNP_PS_obj.rds")
+tet_snp_css.ps <- subset_taxa(snp_css.ps, Class == "Tetracyclines")
+tet_table <- as.data.frame(otu_table(tet_snp_css.ps))
+SNP_tet_sums <- colSums(tet_table)
+SNP_tet_sums <- as.data.frame(SNP_tet_sums)
+SNP_tet_sums$Sample <- colnames(tet_table)
+snp_alpha_meta <- dplyr::left_join(snp_tet_alpha_meta, SNP_tet_sums, by = "Sample")
+saveRDS(snp_alpha_meta, "Git_data/TET_SNP_alpha_css_meta.rds")
+rm(tet_snp_css.ps,tet_table,SNP_tet_sums)
+```
+
+### Get beta diversity 
+#### Gene level
+```{r}
+# Generate Data
+ARG.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+TET_ARG.ps <- subset_taxa(ARG.ps, class == "Tetracyclines")
+TET_ARG.ps.rel <- transform_sample_counts(TET_ARG.ps, function(x) x / sum(x) )
+saveRDS(TET_ARG.ps.rel, "Git_data/TET_ARG_PS_obj_TSS.rds")
+## Distance
+TET_bray.dist <- vegdist(t(otu_table(TET_ARG.ps.rel)), method = "bray")
+saveRDS(TET_bray.dist,"Git_data/TET_ARG_bray_distances_TSS.rds")
+## Ordinate
+Tet_bray.ord <- ordinate(TET_ARG.ps.rel, method = "NMDS", distance = TET_bray.dist, k=8, trymax=100) # Lower stess = .12-.14
+saveRDS(Tet_bray.ord,"Git_data/TET_ARG_bray_ordination_TSS.rds")
+rm(ARG.ps, TET_ARG.ps, TET_ARG.ps.rel, TET_bray.dist, Tet_bray.ord)
+```
+
+#### SNP level
+```{r}
+# Generate Data
+SNP.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+TET_SNP.ps <- subset_taxa(SNP.ps, Class == "Tetracyclines")
+TET_SNP.ps.rel <- transform_sample_counts(TET_SNP.ps, function(x) x / sum(x) )
+saveRDS(TET_SNP.ps.rel,"Git_data/TET_SNP_PS_obj_TSS.rds")
+## Distance
+TET_bray.dist <- vegdist(t(otu_table(TET_SNP.ps.rel)), method = "bray")
+saveRDS(TET_bray.dist,"Git_data/TET_SNP_bray_distances_TSS.rds")
+## Ordinate
+Tet_bray.ord <- ordinate(TET_SNP.ps.rel, method = "NMDS", distance = TET_bray.dist, k=8, trymax=100) # High stress 0.18-0.20
+saveRDS(Tet_bray.ord,"Git_data/TET_SNP_bray_ordination_TSS.rds")
+rm(SNP.ps, TET_SNP.ps,TET_SNP.ps.rel,TET_bray.dist,Tet_bray.ord)
+```
+## Figure 4: Tetracycline Gene and SNP upset plots (generated in same file as figure)
