@@ -1,0 +1,98 @@
+---
+title: "Fig4_ARG_SNP_Tet_upset"
+author: "Jared G. Young"
+date: "2026-05-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+# Load packages
+```{r, load packages, include=FALSE}
+# Used with Bioconductor v3.21
+library(cowplot) #v.1.2.0
+library(data.table) #v.1.17.9
+library(dplyr) #v.1.1.4
+library(emmeans) #v.1.11.2-8
+library(forcats) #v.1.0.1
+library(ggdendro) #v.0.2.0
+library(ggplot2) #v.4.0.1
+library(ggpubr) #v.0.6.2
+library(ggthemes) #v.5.1.0
+library(glmmTMB) #v.1.1.13
+library(gratia) #v.0.11.1
+library(gridExtra) #v.2.3
+library(lme4) #v.1.1-38
+library(metagenomeSeq) #v.1.50.0
+library(mgcv)#v.1.9-3
+library(mia) #v.1.16.0
+library(microbiome) #v.1.30.0
+library(pairwiseAdonis) #v.0.4.1
+library(paletteer) #v.1.6.0
+library(patchwork) #v.1.3.2
+library(phyloseq) #v.1.52.0
+library(reshape2) #v.1.4.4
+library(see) #v.0.12.0
+library(stringr) #v.1.6.0
+library(tidyr) #v.1.3.2
+library(UpSetR) #v.1.4.0
+library(vegan) #v.2.7-2
+library(viridis) #v.0.6.5
+library(viridisLite) #v.0.4.2
+
+# functions
+source("generate_fill_colors.R")
+source("fix_metadata.R")
+```
+# Load Upset Function 
+```{r}
+binary_upset_df <- function(pso, metadata,column_string) {
+  group_taxa <- otu_table(pso)
+  group_taxa <- as.data.frame(t(group_taxa))
+  group_taxa[[column_string]] <- metadata[[column_string]] # add flock data to matrix
+  ## group sample counts by flock, save to data frame
+  col_sym <- sym(column_string)
+  group_lev_counts <- group_taxa %>%
+    group_by(!!col_sym) %>%
+    summarize_all(sum)
+  group_lev_counts <- t(group_lev_counts)
+  colnames(group_lev_counts) <- group_lev_counts[1,]  # Assign the first row as column names
+  group_lev_counts <- group_lev_counts[-1,] # Remove the row that became column names
+  group_lev_counts <- as.data.frame(group_lev_counts)
+  ## create binary matrix
+  threshold <- 1
+  group_lev_bm <- +(group_lev_counts >= threshold)
+  group_lev_bm <- as.data.frame(group_lev_bm)
+  ## return binary matrix 
+  return(group_lev_bm)
+}
+```
+
+# Fig. 4A: ARG Tetracyline Accession Upset Plot
+```{r}
+## Load ARG .ps object
+arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+# Load ARG metadata
+arg_meta <- readRDS("Git_data/ARG_alpha_css_meta.rds")
+# Prep data and plot 
+arg_tet.ps <- subset_taxa(arg.ps, class == "Tetracyclines")
+arg_treat_bm <- binary_upset_df(arg_tet.ps,arg_meta,"Treatment")
+arg_up <- upset(arg_treat_bm, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq")
+arg_up 
+rm(arg.ps,arg_tet.ps,arg_treat_bm,arg_up)
+```
+
+# Fig. 4B: SNP Level Tetracycline Upset Plot
+```{r}
+## Load SNP .ps object
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+# Load SNP metadata
+snp_meta <- readRDS("Git_data/SNP_alpha_css_meta.rds")
+# Prep data and plot 
+snp_tet.ps <- subset_taxa(snp.ps, Class == "Tetracyclines")
+snp_treat_bm <- binary_upset_df(snp_tet.ps,snp_meta,"Treatment")
+snp_up <- upset(snp_treat_bm, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq")
+snp_up
+rm(snp.ps,snp_tet.ps,snp_treat_bm,snp_up)
+```
