@@ -1,0 +1,11 @@
+Metric,Count
+total,8733
+strict,7927
+validated,8444
+uncertain,289
+status:uncertain_CDS,239
+status:ambiguous_sequence,50
+status:complete_CDS,7979
+status:partial_both,217
+status:partial_5prime,243
+status:partial_3prime,5

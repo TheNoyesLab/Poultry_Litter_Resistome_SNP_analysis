@@ -43,32 +43,207 @@ library(viridis) #v.0.6.5
 library(viridisLite) #v.0.4.2
 
 # functions
-source("generate_fill_colors.R")
-source("fix_metadata.R")
+source("New_scripts/get_SNS_counts.R")
+source("New_scripts/rescale_y_brakets.R")
 ```
 
-# Figures
-## Fig. 2A, Resistome-wide SNP Richness
+# Figures and models 
+## Load day 0 data
 ```{r}
 # load data (Figs A-C)
 snp_meta <- readRDS("Git_data/SNP_alpha_css_meta.rds")
 snp_meta <- snp_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
-# Plot
-# Plot
-A <- ggplot(snp_meta, aes(x = Flock_txt, y = SNP_Richness_Mia, fill = Treatment))+
-  geom_boxplot()+
-  xlab("Flock Cycle")+
+## Load day0 data
+snp_meta0 <- readRDS("New_data/day0_snp_css_meta.rds")
+
+# Synonymous Nonsynonymous data 
+## Load data
+sns_vars <- readRDS("Git_data/fSNP_mrv3_analytic_matrix.rds")
+sns_anns <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+p_meta <- readRDS("Git_data/ARG_alpha_css_meta.rds")
+sns_data <- get_snp_counts(p_meta,sns_vars,sns_anns)
+p_meta <- merge(p_meta,sns_data, by = "Sample")
+meta_f10 <- p_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+```
+
+#### Fig 2A. Day0 Richness
+```{r, F3A}
+# Main Model
+SNP0_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment + Total_seq + (1|Seq_batch), snp_meta0, control = lmerControl(autoscale = TRUE)) # is singular
+# Check model 
+drop1(SNP0_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_rich_mem1)
+# Model ANOVA
+car::Anova(SNP0_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_rich_mem1)
+# Treatment EMMean
+SNP0_treat_emm <- emmeans(SNP0_rich_mem1, pairwise ~ Treatment)
+SNP0_treat_emm
+r2(SNP0_rich_mem1)
+icc(SNP0_rich_mem1)
+
+#rm(SNP0_rich_mem1,SNP0_treat_emm)
+```
+Statistically significant differences in day 0 SNP richness were associated with sequencing depth (X2 = 33.32, p < 0.0001), but not treatment group (X2 = 12.43, p = 0.053) at alpha = 0.05. However, two statistically significant pairwise comparisons between treatment groups were identified (Fig 4.A). 
+
+## Fig. 2A Day 0 SNP richness
+```{r}
+# Get model results 
+snp0rich_df <- as.data.frame(SNP0_treat_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "SNP_Richness_Mia", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(snp_meta0$SNP_Richness_Mia) + seq(20, by = 25, length.out = n()))
+A <- ggplot(snp_meta0, aes(x = Treatment, y = SNP_Richness_Mia))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
   ylab("SNP Richness")+
   labs(title = "A")+
   scale_fill_okabeito()+
-  theme(legend.key.size = unit(0.3, 'cm'), 
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
         axis.text = element_text(size = 12), 
-        axis.title = element_text(size = 12))
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    snp0rich_df,
+    label = "p.signif",
+    tip.length = 0.04,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+
 A
 ```
 
 
-## Fig. 2B, Ordination of the resistome by SNPs 
+## Fig 2.B - SNP Richness - LMEM
+```{r, F3A}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment*Flock_txt + Total_seq + (1|Pen_txt) + (1|Seq_batch), snp_meta, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, pairwise ~ Treatment | Flock_txt)
+SNP_treat_emm
+
+r2(SNP_rich_mem1)
+icc(SNP_rich_mem1)
+
+#rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+```
+Statistically significant differences in SNP richness were associated with Flock cycle (X2 = 6.91, p = 0.032) and sequencing depth (X2 = 70.06, p < 0.0001), but not treatment group (X2 = 7.5, p = 0.277), nor the treatment-flock interaction (X2 = 15.50, p = 0.215). Fixed effects explained 44.2% of observed variance (Rm2 = 0.442), and random effects only accounted for an additonal 4.8% of variance (Rc2 = 0.490). 
+
+## Fig. 2B  Resistome-wide SNP Richness
+```{r}
+# Extract model results 
+library(rstatix)
+library(ggpubr)
+snprich_df <- as.data.frame(SNP_treat_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "SNP_Richness_Mia", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = snp_meta, 
+    formula = SNP_Richness_Mia ~ Treatment, 
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+snprich_df <- snprich_df |> mutate(y.position = y.position - 3500)
+# Plot
+B <- ggplot(snp_meta, aes(x = Flock_txt, y = SNP_Richness_Mia, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("SNP Richness")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    snprich_df,
+    label = "p.signif",
+    tip.length = 0.04,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.06)))
+B
+```
+
+## Fig 2.C Day 0 dissimilarity
+```{r}
+# Load data
+SNP0.ord <- readRDS("New_data/day0_SNP_bray_ordination_TSS.rds")
+
+# Practice spider plot for NMDS
+scrs <- scores(SNP0.ord, display = 'sites')
+scrs <- as.data.frame(scrs)
+Sample <- rownames(scrs)
+scrs <- cbind(scrs,Sample)
+# Make scores dataframe
+scrs <- dplyr::left_join(scrs,snp_meta0, by = "Sample")
+# Calculate centroids
+cent <- aggregate(cbind(NMDS1,NMDS2) ~ Treatment, data = scrs, FUN = mean)
+# Add centroids for each treatment
+segs <- merge(scrs, setNames(cent, c("Treatment","oNMDS1","oNMDS2")), by = c("Treatment"), sort = FALSE)
+
+# Plot
+C <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
+  geom_segment(data = segs, 
+               mapping = aes(xend = oNMDS1, yend = oNMDS2), 
+               alpha = 0.3)+
+  geom_point(alpha = 0.2, size = 1.5)+
+  geom_point(aes(color = Treatment),data = cent, size = 4)+
+  #stat_ellipse()+
+  #facet_wrap(~ Flock_txt)+
+  #coord_fixed()+
+  ggtitle("C")+
+  #scale_color_manual(values = clrs2)
+  scale_color_okabeito()+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12),
+        axis.text.x = element_text(angle = 45))+
+  guides(fill = guide_legend(override.aes = list(shape = 21)))+  
+  annotate("label", x = 0, y = .6, label = "stress=\n0.0837")
+
+C
+```
+
+## Fig. 2D, Ordination of the resistome by SNPs 
 ```{r}
 library(reshape2)
 # Load data
@@ -87,7 +262,7 @@ cent <- aggregate(cbind(NMDS1,NMDS2) ~ Treatment + Flock_txt, data = scrs, FUN =
 segs <- merge(scrs, setNames(cent, c("Treatment","Flock_txt","oNMDS1","oNMDS2")), by = c("Treatment","Flock_txt"), sort = FALSE)
 
 # Plot
-B <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
+D <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
   geom_segment(data = segs, 
                mapping = aes(xend = oNMDS1, yend = oNMDS2), alpha = 0.3)+
   geom_point(alpha = 0.2, size = 1.5)+
@@ -96,7 +271,7 @@ B <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
   #stat_ellipse()+
   #facet_wrap(~ Flock_txt)+
   #coord_fixed()+
-  ggtitle("B")+
+  ggtitle("D")+
   #scale_color_manual(values = clrs2)
   scale_color_okabeito()+
   scale_fill_okabeito()+
@@ -104,16 +279,81 @@ B <- ggplot(scrs, aes(x = NMDS1, y = NMDS2, color = Treatment))+
         axis.text = element_text(size = 12), 
         axis.title = element_text(size = 12))+
   guides(fill = guide_legend(override.aes = list(shape = 21)))+
-  labs(shape = "Flock")
+  labs(shape = "Flock")+  
+  annotate("label", x = -0.75, y = 1.2, label = "stress=0.1633")
 
-B
+
+D
 ```
 
-## Fig. 2C, Resistome-wide counts of SNPs over time
+#### Fig 2.E: Day0 SNP Read counts
+```{r, F3E}
+# Main Model
+SNP0_abund_mem1 <- lmer(SNP_CSS_sums ~ Treatment + Total_seq + (1|Seq_batch), snp_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP0_abund_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_abund_mem1)
+# Model ANOVA
+car::Anova(SNP0_abund_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_abund_mem1)
+# Treatment EMMeans
+SNP0_abund_emm <- emmeans(SNP0_abund_mem1, pairwise ~ Treatment)
+SNP0_abund_emm
+
+r2(SNP0_abund_mem1)
+icc(SNP0_abund_mem1)
+#rm(SNP0_abund_mem1,SNP0_treat_emm)
+```
+Statisitically significant differences in SNP read counts on day 0 were associated with both treatment group (X2 = 13.72, p = 0.033) and sequencing depth (X2 = 11.47, p = 0.0007). Fixed effects accountded for 33% of variance (Rm2 = 0.330), while the sequencing batch random effect accounted for 57.1% of variance in day zero counts (Rc2 = 0.901). 
+
+## Fig 2E: Day 0 CSS SNP read depth 
 ```{r}
-C <- ggplot(snp_meta, aes(x = Lin_day_num, y = SNP_CSS_sums, fill = Treatment))+
+## Prepare model data
+snp0abund_df <- as.data.frame(SNP0_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "SNP_Richness_Mia", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(snp_meta0$SNP_CSS_sums) + seq(20, by = 25, length.out = n()))
+snp0abund_df <- snp0abund_df |> mutate(y.position = y.position + 200)
+## Load day0 data
+E <- ggplot(snp_meta0, aes(x = Treatment, y = SNP_CSS_sums))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
+  ylab("SNP read counts")+
+  labs(title = "E")+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    snp0abund_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+
+E
+```
+
+## Fig. 2F, Resistome-wide counts of SNPs over time
+```{r}
+F1 <- ggplot(snp_meta, aes(x = Lin_day_num, y = SNP_CSS_sums, fill = Treatment))+
   geom_smooth(aes(color = Treatment), se = FALSE)+
-  labs(title = "C")+
+  labs(title = "F")+
   xlab("Sampling Day")+
   ylab("SNP read counts")+
   scale_fill_okabeito()+
@@ -121,22 +361,26 @@ C <- ggplot(snp_meta, aes(x = Lin_day_num, y = SNP_CSS_sums, fill = Treatment))+
   theme(legend.key.size = unit(0.3, 'cm'), 
         axis.text = element_text(size = 12), 
         axis.title = element_text(size = 12))
-C
+F1
 ```
 
-## Fig. 2D, Resistome-wide SNP Relative Abundance (class level)
+## Fig. 2G, Resistome-wide SNP Relative Abundance (class level)
 ```{r}
 # Load Relative Abundance RDS
 snp.ps.rel.melt <- readRDS("Git_data/SNP_css_class_RelAb_melt_grouped.rds")
 rand_col <- readRDS("Git_data/14_colors_good_contrast.rds")
 snp.ps.rel.melt <- snp.ps.rel.melt |> mutate(Day_txt = case_match(Day_txt, "Day_0" ~ "Day 0", "Day_07" ~ "Day 07", "Day_14" ~ "Day 14", "Day_21" ~ "Day 21", "Day_28" ~ "Day 28", "Day_35" ~ "Day 35"))
 snp.ps.rel.melt <- snp.ps.rel.melt |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+
+snp.ps.rel.melt$Class[snp.ps.rel.melt$Class == "Drug_and_biocide_and_metal_resistance"] <- "Drug and biocide and metal"
+snp.ps.rel.melt$Class[snp.ps.rel.melt$Class == "Drug_and_biocide_resistance"] <- "Drug and biocide"
+snp.ps.rel.melt$Class <- gsub("_", " ", snp.ps.rel.melt$Class)
 #colors <- trek_pal("lcars_cardassian")
 #colors <- colors[8:21]
 #rand_col <- sample(colors)
 #saveRDS(rand_col, "Data/14_colors_good_contrast.rds")
 # Plot Relative Abundance
-D <- ggplot(snp.ps.rel.melt, aes(x = Day_txt, y = Abundance, fill = Class)) +
+G <- ggplot(snp.ps.rel.melt, aes(x = Day_txt, y = Abundance, fill = Class)) +
   geom_bar(width=1, position = "fill", stat = "identity") +
   facet_grid(Treatment ~ Flock_txt, scales = "free_x")+
   theme(axis.text.x = element_text(angle = 45, vjust = 0.8, hjust=1),
@@ -145,60 +389,326 @@ D <- ggplot(snp.ps.rel.melt, aes(x = Day_txt, y = Abundance, fill = Class)) +
         axis.title = element_text(size = 12)) + 
   xlab("Day")+
   ylab("Relative abundance")+
-  labs(title = "D")+
+  labs(title = "G")+
   labs(fill="Resistance Class")+
   scale_y_continuous(labels = scales::percent)+
   scale_fill_manual(values = rand_col)
 
-D
+G
+```
+
+
+### Vizualization of ALL variants with a called outcome
+
+```{r, F3E}
+# Main Model
+SNP0_nonsyn_mem1 <- lmer(N_mssns_snps ~ Treatment + Total_seq + (1|Seq_batch), meta_f10, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP0_nonsyn_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_nonsyn_mem1)
+# Model ANOVA
+car::Anova(SNP0_nonsyn_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_nonsyn_mem1)
+# Treatment EMMeans
+SNP0_nonsyn_emm <- emmeans(SNP0_nonsyn_mem1, pairwise ~ Treatment)
+SNP0_nonsyn_emm
+r2(SNP0_nonsyn_mem1)
+icc(SNP0_nonsyn_mem1)
+#rm(SNP0_nonsyn_mem1,SNP0_nonsyn_emm)
+```
+Statistically significant differences in day 0 non-synonymous variant richness were associated with sequencing depth (X2 = 34.87, p < 0.0001), but not treatment overall (X2 = 10.7, p = 0.098). Some statistically stignificant pairwise differences between treatment groups were noted (Fig #.H) Model fixed effects accounted for 71.4% of explained variance (Rm2 = 0.714), though the random effect did not explain additional variance. 
+
+#### Non-synonymous variants day 0
+```{r}
+## Prepare model outputs
+snp0ns_df <- as.data.frame(SNP0_nonsyn_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "N_mssns_snps", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(meta_f10$N_mssns_snps) + seq(20, by = 25, length.out = n()))
+
+# Plot 
+snp0ns_df <- snp0ns_df |> mutate(y.position = y.position + 200)
+
+H <- ggplot(meta_f10, aes(x = Treatment, y = N_mssns_snps))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  scale_fill_okabeito()+
+  ggtitle("H")+
+  xlab("Day 0")+
+  ylab("N Non-synonymous variants")+
+  theme(axis.text.x = element_blank(), legend.position = "none")+
+  stat_pvalue_manual(
+    snp0ns_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+H
+```
+
+```{r, F3E}
+# Main Model
+SNP_nonsyn_mem1 <- lmer(N_mssns_snps ~ Treatment * Flock_txt + Total_seq + (1|Pen_txt) + (1|Seq_batch), p_meta, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP_nonsyn_mem1,test="Chisq")
+# Model VIF
+vif(SNP_nonsyn_mem1)
+# Model ANOVA
+car::Anova(SNP_nonsyn_mem1,test="Chisq")
+# Model Summary
+summary(SNP_nonsyn_mem1)
+# Treatment EMMeans
+SNP_nonsyn_emm <- emmeans(SNP_nonsyn_mem1, pairwise ~ Treatment | Flock_txt)
+SNP_nonsyn_emm
+r2(SNP_nonsyn_mem1)
+icc(SNP_nonsyn_mem1)
+#rm(SNP_nonsyn_mem1,SNP_nonsyn_emm)
+```
+Statistically significant differences in non-synonymous SNP counts were associated with both treatment group (X2 = 88.1, p < 0.0001), with statistically significant pairwise differences noted, and sequencing depth (X2 = 128.2, p < 0.0001), but not with flock cycle (X2 = 5.08, p = 0.079) or the treatment x flock interaction (X2 = 13.53, p = 0.3315). Fixed effects in the model explained 66.8% of variance (Rm2 = 0.668), and random effects explained an additional 4.2% of variance (Rc2 = 0.710). 
+
+#### Non-synonymous variants 
+```{r}
+## Prepare model outputs
+snpns_df <- as.data.frame(SNP_nonsyn_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "N_mssns_snps", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = p_meta, 
+    formula = N_mssns_snps ~ Treatment, 
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+snpns_df <- rescale_bracket_y(snpns_df, "Flock_txt", 375, 20)
+
+I <- ggplot(p_meta, aes(x = Flock_txt, y = N_mssns_snps, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  scale_fill_okabeito()+
+  ggtitle("I")+
+  xlab("Treatment")+
+  ylab("N Non-synonymous variants")+
+  theme(axis.text.x = element_blank(), legend.position = "none")+
+  stat_pvalue_manual(
+    snpns_df,
+    label = "p.signif",
+    tip.length = 0.01,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4
+  )
+I
+```
+
+#### Synonymous variants 
+```{r, F3E}
+# Main Model
+SNP0_syn_mem1 <- lmer(N_syn_snps ~ Treatment + Total_seq + (1|Seq_batch), meta_f10, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP0_syn_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_syn_mem1)
+# Model ANOVA
+car::Anova(SNP0_syn_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_syn_mem1)
+# Treatment EMMeans
+SNP0_syn_emm <- emmeans(SNP0_syn_mem1, pairwise ~ Treatment)
+SNP0_syn_emm
+r2(SNP0_syn_mem1)
+icc(SNP0_syn_mem1)
+#rm(SNP0_syn_mem1,SNP0_syn_emm)
+```
+Statistically significant differences in day 0 synonymous variant counts were associated with sequencing depth (X2 = 35.76, p < 0.0001) and treatment group (X2 = 21.73, p = 0.0013). Some statistically stignificant pairwise differences between treatment groups were noted (Fig #.H) Model fixed effects accounted for 73.9% of explained variance (Rm2 = 0.714), and the random effect explained an additional 12.8% of variance (Rc2 = 0.867). 
+
+#### Synonymous variants day 0
+```{r}
+## Prepare model outputs
+snp0s_df <- as.data.frame(SNP0_syn_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "N_syn_snps", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(meta_f10$N_syn_snps) + seq(20, by = 25, length.out = n()))
+
+# Plot 
+snp0s_df <- snp0s_df |> mutate(y.position = y.position + 200)
+J <- ggplot(meta_f10, aes(x = Treatment, y = N_syn_snps))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  scale_fill_okabeito()+
+  ggtitle("J")+
+  xlab("Day 0")+
+  ylab("N Synonymous variants")+
+  theme(axis.text.x = element_blank(), legend.position = "none")+
+  ylim(0,1000)+
+  stat_pvalue_manual(
+    snp0s_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+J
+```
+
+#### Synonymous variants 
+
+```{r, F3E}
+# Main Model
+SNP_syn_mem1 <- lmer(N_syn_snps ~ Treatment * Flock_txt + Total_seq + (1|Pen_txt) + (1|Seq_batch), p_meta, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP_syn_mem1,test="Chisq")
+# Model VIF
+vif(SNP_syn_mem1)
+# Model ANOVA
+car::Anova(SNP_syn_mem1,test="Chisq")
+# Model Summary
+summary(SNP_nonsyn_mem1)
+# Treatment EMMeans
+SNP_syn_emm <- emmeans(SNP_syn_mem1, pairwise ~ Treatment | Flock_txt)
+SNP_syn_emm
+r2(SNP_syn_mem1)
+icc(SNP_syn_mem1)
+#rm(SNP_syn_mem1,SNP_syn_emm)
+```
+Statistically significant difference in synonymous variants were associated with sequencing depth (X2 = 13.7, p = 0.0002), but not with the treatment x flock cycle interaction, nor either term individually. Modeled fixed effects explained 33.8% of variance (Rm2 = 0.338), and random effects only explained an additional 5.3% of variance (Rc2 = 0.391). 
+
+
+```{r}
+## Prepare model outputs
+snps_df <- as.data.frame(SNP_syn_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "N_syn_snps", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = p_meta, 
+    formula = N_syn_snps ~ Treatment, 
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+snps_df <- rescale_bracket_y(snps_df, "Flock_txt", 750, 25)
+
+K <- ggplot(p_meta, aes(x = Flock_txt, y = N_syn_snps, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  scale_fill_okabeito()+
+  ggtitle("K")+
+  xlab("Treatment")+
+  ylab("N synonymous variants")+
+  theme(axis.text.x = element_blank())+
+  ylim(0,2000)+
+  stat_pvalue_manual(
+    snps_df,
+    label = "p.signif",
+    tip.length = 0.01,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4
+  )
+K
+
+# excluded 10 observations
 ```
 
 ## Merge plots
 ```{r}
 # Get legends 
 # Relative abundance legend = 
+A # 1
+B # 2
+C # 3
+D # 4
+E # 5
+F1 # 6
+G # 7
+H # 8
+I # 9
+J # 10
+K # 11
 my_layout <- rbind(
-  c(1,1,3,3,3),
-  c(1,1,3,3,3),
-  c(2,2,3,3,3),
-  c(2,2,3,3,3),
-  c(4,4,3,3,3),
-  c(4,4,3,3,3)
+  c(1,2,2,2,7,7,7,7),
+  c(1,2,2,2,7,7,7,7),
+  c(3,4,4,4,7,7,7,7),
+  c(3,4,4,4,7,7,7,7),
+  c(5,6,6,6,7,7,7,7),
+  c(5,6,6,6,7,7,7,7),
+  c(8,9,9,9,10,11,11,11),
+  c(8,9,9,9,10,11,11,11)
 )
-
-grid.arrange(A,B,D,C, layout_matrix = my_layout)
+jpeg("Figure_4.jpeg", width = 16, height = 13, units = "in", res = 1200, quality = 100)
+grid.arrange(A,B,C,D,E,F1,G,H,I,J,K, layout_matrix = my_layout)
+#rm(A,B,C,D,ARG.ps,ARG.ord,arg.ps.rel.melt)
+dev.off()
 ```
 
-# Models
-## Fig 2.A - SNP Richness - LMEM
-```{r, F3A}
-# Main Model
-SNP_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
-# Check model 
-drop1(SNP_rich_mem1,test="Chisq")
-# Model VIF
-vif(SNP_rich_mem1)
-# Raw Model Output
-SNP_rich_mem1
-# Model ANOVA
-car::Anova(SNP_rich_mem1,test="Chisq")
-# Model Summary
-summary(SNP_rich_mem1)
-# Treatment EMMeans
-SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
-SNP_treat_emm
-# Treatment Pairs
-pairs(SNP_treat_emm)
-# Flock EMMeans
-SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
-SNP_flock_emm
-# Flock Pairs
-pairs(SNP_flock_emm)
+### Models
 
-rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
+# Fig 2.C - Day 0 dissimilarity 
+```{r, F3F}
+# Load data
+snp0_bray.dist <- readRDS("New_data/day0_SNP_bray_distances_TSS.rds")
+snp0_df <- snp_meta0
+
+# Permutests to check dispersion of model parameters
+## Treatment - non-significant, so normal dispersion 
+permutest(betadisper(snp0_bray.dist, snp0_df$Treatment), pairwise = TRUE)
+## Seq batch - significant, unequal dispersion 
+permutest(betadisper(snp0_bray.dist, snp0_df$Seq_batch), pairwise = TRUE)
+
+# Full Resistome PERMANOVA Model
+adonis2(snp0_bray.dist ~ Treatment + Total_seq + Seq_batch, snp0_df)
+
+# Full Resistome PERMANOVA Model with terms
+adonis2(snp0_bray.dist ~ Treatment + Total_seq + Seq_batch, snp0_df, by = "terms")
+
+rm(snp0.ps,snp0_bray.dist,snp_df)
 ```
+The overall model found no differences on day0. Model terms were also non-significant. 
 
-# Fig 2.B - PERMANOVA model based on SNP-wide dissimilarity 
+
+# Fig 2.D - PERMANOVA model based on SNP-wide dissimilarity 
 ```{r, F3F}
 # Load data
 snp_bray.dist <- readRDS("Git_data/SNP_bray_distances_TSS.rds")
@@ -206,28 +716,59 @@ snp.ps <- readRDS("Git_data/SNP_PS_obj_TSS.rds")
 snp_df <- as.data.frame(as(sample_data(snp.ps),"matrix"))
 
 # Permutests to check dispersion of model parameters
-## Treatment
+## Treatment - non sig
 permutest(betadisper(snp_bray.dist, snp_df$Treatment), pairwise = TRUE)
-## Flock
+## Flock - non sig
 permutest(betadisper(snp_bray.dist, snp_df$Flock_txt), pairwise = TRUE)
-## Sampling Day
-permutest(betadisper(snp_bray.dist, snp_df$Lin_day_num), pairwise = TRUE)
-## Seq batch
+## Seq batch - sig
 permutest(betadisper(snp_bray.dist, snp_df$Seq_batch), pairwise = TRUE)
 
 # Full Resistome PERMANOVA Model
-adonis2(snp_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snp_df)
+#adonis2(snp_bray.dist ~ Treatment + Flock_txt + Total_seq + Lin_day_num + Seq_batch, snp_df)
 
 # Full Resistome PERMANOVA Model with terms
-adonis2(snp_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snp_df, by = "terms")
+adonis2(snp_bray.dist ~ Treatment * Flock_txt + Total_seq + Lin_day_num + Seq_batch, snp_df, by = "terms")
 
 rm(snp.ps,snp_bray.dist,snp_df)
 ```
+Differences in SNP dissimilarity were associated with treatment (R2 = 0.037, F = 10.46, p = 0.001), flock cycle (R2 = 0.078, F = 66.31, p = 0.001) and sequencing depth (R2 = 0.884, F = 2.44, p = 0.001). Read depth was associated with unequal dispersion, violating PERMANOVA assumptions and hampering the reliability of these results. 
 
-## Fig 2.C - SNP Read Counts - LMEM
+
+#### Fig 2.E: Day0 SNP Read counts
 ```{r, F3E}
 # Main Model
-SNP_rich_mem1 <- lmer(SNP_CSS_sums ~ Treatment + Flock_txt + (1|Lin_day_num) + (1|Seq_batch), snp_meta)
+SNP0_abund_mem1 <- lmer(SNP_CSS_sums ~ Treatment + Total_seq + (1|Seq_batch), snp_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP0_abund_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_abund_mem1)
+# Raw Model Output
+SNP0_abund_mem1
+# Model ANOVA
+car::Anova(SNP0_abund_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_abund_mem1)
+# Treatment EMMeans
+SNP0_treat_emm <- emmeans(SNP0_abund_mem1, "Treatment")
+SNP0_treat_emm
+# Treatment Pairs
+pairs(SNP0_treat_emm)
+# Flock EMMeans
+SNP0_flock_emm <- emmeans(SNP0_abund_mem1, "Flock_txt")
+SNP0_flock_emm
+# Flock Pairs
+pairs(SNP0_flock_emm)
+
+r2(SNP0_abund_mem1)
+icc(SNP0_abund_mem1)
+rm(SNP0_abund_mem1,SNP0_treat_emm,SNP0_flock_emm)
+```
+Statisitically significant differences in SNP read counts on day 0 were associated with both treatment group (X2 = 13.72, p = 0.033) and sequencing depth (X2 = 11.47, p = 0.0007). Fixed effects accountded for 33% of variance (Rm2 = 0.330), while the sequencing batch random effect accounted for 57.1% of variance in day zero counts (Rc2 = 0.901). 
+
+## Fig 2.F - SNP Read Counts - LMEM
+```{r, F3E}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_CSS_sums ~ Treatment * Flock_txt + Total_seq + (1|Pen_txt) + (1|Seq_batch), snp_meta, control = lmerControl(autoscale = TRUE))
 # Check model 
 drop1(SNP_rich_mem1,test="Chisq")
 # Model VIF
@@ -249,14 +790,92 @@ SNP_flock_emm
 # Flock Pairs
 pairs(SNP_flock_emm)
 
+r2(SNP_rich_mem1)
+icc(SNP_rich_mem1)
 rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
 ```
+Statistically significant differences in SNP read counts were associated with treatment group (X2 = 18.83, p = 0.004), flock cycle (X2 = 76.52, p < 0.0001), but not their interaction (X2 = 9.63, p = 0.65), and sequencing depth (X2 = 86.6, p < 0.0001). Fixed effects alone accounted for 43.8% of variance (Rm2 = 0.438), and random effects accounted for an addtional 13.2% of variance (Rc2 = 0.570). 
 
-## Statistical analysis of tetracycline SNP relative abundance at the class level
+
+
+```{r, F3E}
+# Main Model
+SNP_abund_mem1 <- lmer(SNP_CSS_sums ~ Treatment * Lin_day + Total_seq + (1|Pen_txt) + (1|Seq_batch), snp_meta, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP_abund_mem1,test="Chisq")
+# Model VIF
+vif(SNP_abund_mem1)
+# Raw Model Output
+SNP_abund_mem1
+# Model ANOVA
+car::Anova(SNP_abund_mem1,test="Chisq")
+# Model Summary
+summary(SNP_abund_mem1)
+# Treatment EMMeans
+SNP_abund_emm <- emmeans(SNP_abund_mem1, pairwise ~ Treatment | Lin_day)
+SNP_abund_emm
+
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+r2(SNP_abund_mem1)
+icc(SNP_abund_mem1)
+snpabund_df <- as.data.frame(SNP_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "SNP_CSS_sums", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = snp_meta, 
+    formula = SNP_CSS_sums ~ Treatment, 
+    group = "Treatment",
+    x = "Lin_day", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+ggplot(snpabund_df, aes(x = Lin_day, y = groups, fill = p.value))+
+  geom_tile(color = "white")+
+  scale_fill_viridis_c(option = "cividis")+
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = -90))+
+  ggtitle("K")
+
+#snprich_df <- snprich_df |> mutate(y.position = y.position - 3500)
+# Plot
+ggplot(snp_meta, aes(x = Flock_txt, y = SNP_Richness_Mia, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("SNP Richness")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    snprich_df,
+    label = "p.signif",
+    tip.length = 0.04,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.06)))
+
+```
+
+## 2.G Statistical analysis of tetracycline SNP relative abundance at the class level
 ```{r}
 snp_relab <- readRDS("Git_data/SNP_css_class_RelAb_melt_ungrouped.rds")
 tet_relab <- subset(snp_relab, Class == "Tetracyclines")
-ARG_glmm_out <- glmmTMB(Abundance ~ Treatment + Flock_txt + (1|Seq_batch) + (1|Lin_day_num), data = tet_relab, family = beta_family(link = "logit"))
+ARG_glmm_out <- glmmTMB(Abundance ~ Treatment * Flock_txt + scale(Total_seq) + (1|Pen_txt) + (1|Seq_batch), data = tet_relab, family = beta_family(link = "logit"))
 # Raw Model Output
 ARG_glmm_out
 # Model ANOVA
@@ -264,7 +883,7 @@ car::Anova(ARG_glmm_out)
 # Model Summary 
 summary(ARG_glmm_out)
 # Treatment EMMeans
-ARG_emm_treat <- emmeans(ARG_glmm_out,"Treatment")
+ARG_emm_treat <- emmeans(ARG_glmm_out,pairwise ~ Treatment|Flock_txt)
 ARG_emm_treat
 # Treatment Pairwise
 pairs(ARG_emm_treat)
@@ -273,8 +892,101 @@ ARG_emm_flock <- emmeans(ARG_glmm_out,"Flock_txt")
 ARG_emm_flock
 # Flock Pairwise
 pairs(ARG_emm_flock)
+r2(ARG_glmm_out)
 
-rm(ARG_glmm_out,ARG_emm_treat,ARG_emm_flock, snp_relab, tet_relab)
+rm(ARG_glmm_out,ARG_emm_treat,ARG_emm_flock, snp_relab)
+```
+Statistically significant differences in tetracycline relative abundnace were associated with treatment group (X2 = 380.48, p < 0.0001), flock cycle (X2 = 15.38, p = 0.0008), their interaction (X2 = 59.99, p < 0.0001), and sequencing depth (X2 = 11.81, p = 0.0006). Fixed effects accounted for 48.9% of total variance explained by the model (Rm2 = 0.489), with random effects only accounting for an additional 3.7% of variance (Rc2 = 0.526). Within each flock cycle, nearly all pairwise comparisons between oxytetracycline/ virginiamycin treatments and all other treatment groups were statistically significant, expanded upon in supplemental methods (###). 
+
+### Day0 Tet SNP relative abundance
+```{r}
+tet0_relab <- tet_relab |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+SNP0_glmm_out <- glmmTMB(Abundance ~ Treatment + scale(Total_seq) + (1|Seq_batch), data = tet0_relab, family = beta_family(link = "logit"))
+# Raw Model Output
+SNP0_glmm_out
+# Model ANOVA
+car::Anova(SNP0_glmm_out)
+# Model Summary 
+summary(SNP0_glmm_out)
+# Treatment EMMeans
+SNP0_emm_treat <- emmeans(SNP0_glmm_out,"Treatment")
+SNP0_emm_treat
+# Treatment Pairwise
+pairs(SNP0_emm_treat)
+# Flock EMMeans
+SNP0_emm_flock <- emmeans(SNP0_glmm_out,"Flock_txt")
+SNP0_emm_flock
+# Flock Pairwise
+pairs(SNP0_emm_flock)
+r2(SNP0_glmm_out)
+
+rm(SNP0_glmm_out,SNP0_emm_treat,SNP0_emm_flock, tet_relab, tet0_relab)
+```
+No statistically significant differences in day 0 tetracycline relative abudnace were identified between treatment groups. 
+
+## Fig 2H
+#### Fig 2A. Day0 Richness
+```{r, F3A}
+# Main Model
+SNP0_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment + Total_seq + (1|Seq_batch), snp_meta0, control = lmerControl(autoscale = TRUE)) # is singular
+# Check model 
+drop1(SNP0_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP0_rich_mem1)
+# Raw Model Output
+SNP0_rich_mem1
+# Model ANOVA
+car::Anova(SNP0_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP0_rich_mem1)
+# Treatment EMMeans
+SNP0_treat_emm <- emmeans(SNP0_rich_mem1, "Treatment")
+SNP0_treat_emm
+# Treatment Pairs
+pairs(SNP0_treat_emm)
+# Flock EMMeans
+SNP0_flock_emm <- emmeans(SNP0_rich_mem1, "Flock_txt")
+SNP0_flock_emm
+# Flock Pairs
+pairs(SNP0_flock_emm)
+
+r2(SNP0_rich_mem1)
+icc(SNP0_rich_mem1)
+
+rm(SNP0_rich_mem1,SNP0_treat_emm,SNP0_flock_emm)
+```
+Statistically significant differences in day 0 SNP richness were associated with sequencing depth (X2 = 33.32, p < 0.0001), but not between treatment groups (X2 = 12.43, p = 0.053) at alpha = 0.05. While fixed effects accounted for 74.7% of total variability (Rm2 = 0.747), the sequencing batch random effect was not associated with variance.
+
+
+## Fig 2I
+```{r, F3A}
+# Main Model
+SNP_rich_mem1 <- lmer(SNP_Richness_Mia ~ Treatment + Flock_txt + Total_seq + (1|Pen_txt) + (1|Seq_batch), snp_meta, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(SNP_rich_mem1,test="Chisq")
+# Model VIF
+vif(SNP_rich_mem1)
+# Raw Model Output
+SNP_rich_mem1
+# Model ANOVA
+car::Anova(SNP_rich_mem1,test="Chisq")
+# Model Summary
+summary(SNP_rich_mem1)
+# Treatment EMMeans
+SNP_treat_emm <- emmeans(SNP_rich_mem1, "Treatment")
+SNP_treat_emm
+# Treatment Pairs
+pairs(SNP_treat_emm)
+# Flock EMMeans
+SNP_flock_emm <- emmeans(SNP_rich_mem1, "Flock_txt")
+SNP_flock_emm
+# Flock Pairs
+pairs(SNP_flock_emm)
+
+r2(SNP_rich_mem1)
+icc(SNP_rich_mem1)
+
+rm(SNP_rich_mem1,SNP_treat_emm,SNP_flock_emm)
 ```
 
 # Descriptive Statistics
@@ -359,6 +1071,49 @@ overall_relab <- snp_class.ps.rel.melt |> group_by(Class)|>
             SD = sd(Abundance))
 overall_relab |> print(n = 43)
 rm(overall_relab)
+```
+
+## Chrom vs. non-chrom variants: 
+```{r}
+# Standard megares ann
+meg_anns <- read.csv("New_data/megares_annotations_v3.00.csv", header = TRUE)
+meg_anns$header2 <- meg_anns$header
+meg_anns <- meg_anns |> separate_wider_delim(header2, 
+                                             delim = "|",
+                                             names = c("ACC","Type","Class","Mechanism","Group","SNP"),
+                                             too_few = "align_start") 
+
+snpconf <- meg_anns |> filter(snp == "RequiresSNPConfirmation") # 532 total genes 
+snpaccs <- snpconf$ACC
+# basic SNP anns
+snp_anns <- read.csv("New_data/utd_ARG_SNP_annotations.csv",header = TRUE)
+sum(snp_anns$Class == "Tetracyclines")
+confsnp_anns <- snp_anns |> filter(ARG_accession %in% snpaccs) # of 18793 variants, 6,079 were in chromosomal genes. 
+
+sum(confsnp_anns$Class == "Tetracyclines") # 137 were in tetracyclines. 
+
+
+# functional SNP anns
+fsnp_anns <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+fsnp_blank <- fsnp_anns |> filter(Consequence == "") # 2
+fsnp_ns <- fsnp_anns |> filter(Consequence == "missense") # 3505
+
+sum(is.na(fsnp_anns$SNP_conf)) # 12,104 = variants in "inheritable" genes 
+sum(fsnp_anns$SNP_conf == "RequiresSNPConfirmation", na.rm = TRUE) # 2424 in "chromosomal" genes
+fsnp_ns <- fsnp_anns |> filter(!Consequence == "synonymous") # 3,525 were NS
+fsnp_syn <- fsnp_anns |> filter(Consequence == "synonymous") # 11,004 were SYN
+
+# NS
+sum(is.na(fsnp_ns$SNP_conf)) # 3,305 = variants in "inheritable" genes 
+sum(fsnp_ns$SNP_conf == "RequiresSNPConfirmation", na.rm = TRUE) # 220 in "chromosomal"
+sum(fsnp_ns$Class == "Tetracyclines") # 1193
+sum(fsnp_ns$Class == "Tetracyclines" & fsnp_ns$SNP_conf == "RequiresSNPConfirmation",na.rm = TRUE) # 15 ns variants in chromosomal genes, 1178 in "inheritable" genes. 
+
+# Syn
+sum(is.na(fsnp_syn$SNP_conf)) # 8,799 = variants in "inheritable" genes 
+sum(fsnp_syn$SNP_conf == "RequiresSNPConfirmation", na.rm = TRUE) # 2,205 in "chromosomal"
+sum(fsnp_syn$Class == "Tetracyclines") # 977
+sum(fsnp_syn$Class == "Tetracyclines" & fsnp_syn$SNP_conf == "RequiresSNPConfirmation",na.rm = TRUE) # 9 in chromosomal, 968 in "inheritable". 
 ```
 
 ## Abundance of SNPs in different resistome features 

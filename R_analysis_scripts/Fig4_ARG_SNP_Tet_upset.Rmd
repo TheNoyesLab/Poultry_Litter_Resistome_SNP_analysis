@@ -28,7 +28,7 @@ library(metagenomeSeq) #v.1.50.0
 library(mgcv)#v.1.9-3
 library(mia) #v.1.16.0
 library(microbiome) #v.1.30.0
-library(pairwiseAdonis) #v.0.4.1
+#library(pairwiseAdonis) #v.0.4.1
 library(paletteer) #v.1.6.0
 library(patchwork) #v.1.3.2
 library(phyloseq) #v.1.52.0
@@ -75,6 +75,44 @@ A
 rm(arg_meta, group_taxa, t_treatment_counts, tet_arg.ps, treat_data, treat_taxa_df, treatment_counts)
 ```
 
+## Alternate 6A 
+```{r}
+# Manual 
+library(grid)
+arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+arg_meta <- as(sample_data(arg.ps),"data.frame")
+tet_arg.ps <- subset_taxa(arg.ps, class == "Tetracyclines")
+tet_group.ps <- tax_glom(tet_arg.ps, taxrank = "group")
+group_taxa <- otu_table(tet_group.ps)
+group_taxa <- as.data.frame(t(group_taxa))
+rownames(group_taxa)
+group_taxa$Sample <- rownames(group_taxa)
+treat_data <- arg_meta[,c("Sample","Treatment")]
+treat_taxa_df <- dplyr::left_join(group_taxa,treat_data, by = "Sample")
+treat_taxa_df$Sample <- NULL
+treatment_counts <- treat_taxa_df |> group_by(Treatment) |>
+  summarize_all(sum)
+treatment_counts <- as.data.frame(treatment_counts)
+rownames(treatment_counts) <- treatment_counts$Treatment
+t_treatment_counts <- as.data.frame(t(treatment_counts))
+threshold <- 1
+group_lev_bm <- +(t_treatment_counts >= threshold)
+group_lev_bm <- as.data.frame(group_lev_bm)
+
+filt_bm_OHBamb <- group_lev_bm |> filter(Oxytet_High == 1 & Bambermycin == 1)
+filt_bm_OH <- group_lev_bm |> filter(Oxytet_High == 1)
+filt_bm_OHOL <- group_lev_bm |> filter(Oxytet_High == 1 & Oxytet_Low == 1 & Control == 0)
+filt_bm_OL <- group_lev_bm |> filter(Oxytet_High == 0 & Oxytet_Low == 1 & Control == 0)
+filt_bm_VR <- group_lev_bm |> filter(Oxytet_High == 0 & Oxytet_Low == 0 & Control == 0 & Virginiamycin == 1)
+
+  
+A <- upset(group_lev_bm, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq", text.scale = 1.1)
+A
+
+A <- grid.grabExpr(print(upset(group_lev_bm, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq", text.scale = 1.25)),wrap.grobs = TRUE)
+#rm(arg_meta, group_taxa, t_treatment_counts, tet_arg.ps, treat_data, treat_taxa_df, treatment_counts)
+```
+
 # Fig. 4B: SNP Level Tetracycline Upset Plot
 ```{r}
 # Manual 
@@ -97,9 +135,18 @@ threshold <- 1
 group_lev_bm2 <- +(t_treatment_counts >= threshold)
 group_lev_bm2 <- as.data.frame(group_lev_bm2)
   
-B <- upset(group_lev_bm2, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq", text.scale = 1.25)
+B <- upset(group_lev_bm2, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq", text.scale = 1.1)
+B
 
-jpeg("Fig_6_A_HR.jpeg", width = 10, height = 5, units = "in", res = 300, quality = 100)
+B <- grid.grabExpr(print(upset(group_lev_bm2, sets = c("Control", "Narasin", "Bacitracin","Bambermycin","Oxytet_High","Oxytet_Low","Virginiamycin"), order.by = "freq", text.scale = 1.1)),wrap.grobs = TRUE)
+
+
+combined <- arrangeGrob(A, B, ncol = 2)
+```
+
+## Save plots
+```{r}
+jpeg("Fig_6_A_HR.jpeg", width = 4, height = 4, units = "in", res = 1200, quality = 100)
 
 A
 grid.text("A", 
@@ -108,7 +155,7 @@ grid.text("A",
           gp = gpar(fontsize = 12))
 dev.off()
 
-jpeg("Fig_6_B_HR.jpeg", width = 10, height = 5, units = "in", res = 300, quality = 100)
+jpeg("Fig_6_B_HR.jpeg", width = 8, height = 4, units = "in", res = 1200, quality = 100)
 
 B
 grid.text("B", 
@@ -116,4 +163,671 @@ grid.text("B",
           y = 0.95, 
           gp = gpar(fontsize = 12))
 dev.off()
+```
+
+## Refined differential abundance testing
+### F1 Day 0
+```{r}
+## Result
+# Read table
+DAT_gene <- read.csv("Day0_Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+Ctrl_OH_plot0 <- DAT_gene |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+
+D0CtOH <- ggplot(Ctrl_OH_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(aes(label = label),
+    show.legend = FALSE
+  ) +
+  labs(
+    title = "C",
+    x = expression(log[2]~"Fold Change - FC1 Day 0"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "None")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")
+D0CtOH
+rm(ctrl_oh_meta, ctrl_oh_fig, DAT_gene)
+```
+### F1 Day 35
+```{r}
+## Result
+# Read table
+DAT_gene1 <- read.csv("D35F1/Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+OH_CT_plot0 <- DAT_gene1 |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+
+D35F1OHCT <- ggplot(OH_CT_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(
+    aes(label = label),
+    size = 3.5,
+    show.legend = FALSE) +
+  labs(
+    title = "D",
+    x = expression(log[2]~"Fold Change - FC1 Day 35"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "None")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")
+D35F1OHCT
+
+rm(ol_ct_meta, ol_ct_fig, DAT_gene1)
+```
+
+```{r}
+## Result
+# Read table
+DAT_gene1 <- read.csv("D0F2/Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+OH_CT_plot0 <- DAT_gene1 |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+D0F2OHCT <- ggplot(OH_CT_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(
+    aes(label = label),
+    size = 3.5,
+    max.overlaps = 15,
+    show.legend = FALSE) +
+  labs(
+    title = "E",
+    x = expression(log[2]~"Fold Change - FC2 Day 0"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "None")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")
+D0F2OHCT
+
+rm(ol_ct_meta, ol_ct_fig, DAT_gene1, OL_CT_plot0)
+```
+
+```{r}
+## Result
+# Read table
+DAT_gene1 <- read.csv("D35F2/Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+OH_CT_plot0 <- DAT_gene1 |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+
+D35F2OHCT <- ggplot(OH_CT_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(
+    aes(label = label),
+    size = 3.5,
+    max.overlaps = 15,
+    show.legend = FALSE) +
+  labs(
+    title = "F",
+    x = expression(log[2]~"Fold Change - FC2 Day 35"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "None")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")
+D35F2OHCT
+
+rm(ol_ct_meta, ol_ct_fig, DAT_gene1, OL_CT_plot0)
+```
+
+### Flock 3 Day 0
+```{r}
+## Result
+# Read table
+DAT_gene1 <- read.csv("D0F3/Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+OH_CT_plot0 <- DAT_gene1 |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+
+D0F3OHCT <- ggplot(OH_CT_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(
+    aes(label = label),
+    size = 3.5,
+    max.overlaps = 15,
+    show.legend = FALSE) +
+  labs(
+    title = "G",
+    x = expression(log[2]~"Fold Change FC3 Day 0"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "right")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")
+D0F3OHCT
+
+rm(ol_ct_meta, ol_ct_fig, DAT_gene1, OL_CT_plot0)
+```
+
+### Flock 3 Day 35
+```{r}
+## Result
+# Read table
+DAT_gene1 <- read.csv("D35F3/Ctrl_OH/all_results.tsv", sep = "\t")
+# Filter data
+OH_CT_plot0 <- DAT_gene1 |> filter(
+  model == "prevalence",
+  metadata == "Treatment",
+  value == "Oxytet_High",
+  is.na(error) | error == ""
+) |> mutate(
+    status = case_when(
+      qval_individual < 0.1 & coef > 0.5  ~ "Enriched",
+      qval_individual < 0.1 & coef < -0.5 ~ "Depleted",
+      TRUE                                ~ "Not Significant"
+    ),
+    label = ifelse(status != "Not Significant", feature, NA)
+  )
+
+D35F3OHCT <- ggplot(OH_CT_plot0, aes(x = coef, y = -log10(qval_individual), color = status)) +
+  geom_point(alpha = 0.8, size = 2.5) +
+  scale_color_manual(
+    values = c("Enriched" = "#D55E00", "Depleted" = "#0072B2", "Not Significant" = "grey70")
+  ) +
+  # Threshold reference lines
+  geom_hline(yintercept = -log10(0.1), linetype = "dashed", color = "grey40") +
+  geom_vline(xintercept = c(-0.5, 0.5), linetype = "dashed", color = "grey40") +
+  # Non-overlapping feature labels
+  geom_text_repel(
+    aes(label = label),
+    size = 3.5,
+    max.overlaps = 15,
+    show.legend = FALSE) +
+  labs(
+    title = "H",
+    x = expression(log[2]~"Fold Change - FC3 Day 35"),
+    y = expression(-log[10]~"FDR-adjusted q-value"),
+    color = "Association") +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "right")+
+  annotate("label", x = -1.5, y = .9, label = "Control")+
+  annotate("label", x = 1.25, y = .9, label = "Oxytet High")+
+  xlim(-3,3)
+D35F3OHCT
+
+rm(ol_ct_meta, ol_ct_fig, DAT_gene1, OL_CT_plot0)
+```
+
+# Turnover figure 
+```{r}
+results <- readRDS("ns_tet_turnover_results/pen/turnover.rds")
+ns_treatment_turnover <- results$summary
+ns_treatment_turnover$Type <- "NonSyn"
+synresults <- readRDS("syn_tet_turnover_results/pen/turnover.rds")
+streatment_turnover <- synresults$summary
+streatment_turnover$Type <- "Syn"
+# Merge DFs
+comb_turnover <- rbind(ns_treatment_turnover, streatment_turnover)
+# Update variables 
+comb_turnover <- comb_turnover |> unite("comparison", from_day, to_day, sep = " to ", remove = FALSE)
+comb_turnover <- comb_turnover |> unite("flock_comparison", from_flock, to_flock, sep = " to ", remove = FALSE)
+# Clean names
+comb_turnover <- comb_turnover|> mutate(flock_comparison = case_match(flock_comparison, "Flock 1 to Flock 1" ~ "Flock 1", "Flock 1 to Flock 2" ~ "FC1:FC2", "Flock 2 to Flock 2" ~ "Flock 2", "Flock 2 to Flock 3" ~ "FC2:FC3", "Flock 3 to Flock 3" ~ "Flock 3"))
+comb_turnover <- comb_turnover|> mutate(comparison = case_match(comparison, "Day_0 to Day_07" ~ "0 to 7", "Day_07 to Day_14" ~ "7 to 14", "Day_14 to Day_21" ~ "14 to 21", "Day_21 to Day_28" ~ "21 to 28", "Day_28 to Day_35" ~ "28 to 35", "Day_35 to Day_0" ~ "35 to 0"))
+# Set Factor Levels
+comb_turnover$flock_comparison <- factor(comb_turnover$flock_comparison, levels = c("Flock 1","FC1:FC2","Flock 2","FC2:FC3","Flock 3"))
+comb_turnover$comparison <- factor(comb_turnover$comparison, levels = c("0 to 7","7 to 14","14 to 21","21 to 28","28 to 35","35 to 0"))
+# Merge and factor levels 
+comb_turnover <- comb_turnover |> unite("day_flock_comparison", comparison, flock_comparison, sep = " ", remove = FALSE)
+comb_turnover$day_flock_comparison <- factor(comb_turnover$day_flock_comparison, levels = c("0 to 7 Flock 1","7 to 14 Flock 1","14 to 21 Flock 1","21 to 28 Flock 1","28 to 35 Flock 1","35 to 0 FC1:FC2","0 to 7 Flock 2","7 to 14 Flock 2","14 to 21 Flock 2","21 to 28 Flock 2","28 to 35 Flock 2","35 to 0 FC2:FC3","0 to 7 Flock 3","7 to 14 Flock 3","14 to 21 Flock 3","21 to 28 Flock 3","28 to 35 Flock 3"))
+
+
+comb_turnover$Turnover <- comb_turnover$entered + comb_turnover$exited
+simp_NS_long_nostat <- comb_turnover |> group_by(day_flock_comparison,treatment,Type) |> summarise(Sum_turnover <- sum(Turnover), Sum_persisted <- sum(persisted))
+
+colnames(simp_NS_long_nostat) <- c("day_flock_comparison","treatment","Type","Sum_turnover","Sum_persisted")
+
+simp_NS_long_nostat <- simp_NS_long_nostat |> pivot_longer(
+  cols = c("Sum_turnover","Sum_persisted"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+
+I <- ggplot(simp_NS_long_nostat, aes(x = day_flock_comparison, y = Mean_features, fill = Status, linetype = Type, group = interaction(Status, Type)))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -60))+
+  xlab("Day by flock comparison")+
+  ylab("Mean feature richness")+
+  ggtitle("I")
+
+I
+```
+
+## Build composite
+```{r}
+my_matrix <- rbind(
+  c(1,1,3,3,5,5,5),
+  c(2,2,4,4,6,6,6),
+  c(7,7,7,7,7,7,7),
+  c(7,7,7,7,7,7,7)
+)
+
+grid.arrange(D0CtOH,D35F1OHCT,D0F2OHCT,D35F2OHCT,D0F3OHCT,D35F3OHCT,I, layout_matrix = my_matrix)
+
+
+ggsave("Fig6_upset.jpg", combined, width = 12, height = 4)
+ggsave("Fig6_test_composite.jpg", grid.arrange(D0CtOH,D35F1OHCT,D0F2OHCT,D35F2OHCT,D0F3OHCT,D35F3OHCT,I, layout_matrix = my_matrix), width = 12, height = 9) 
+```
+
+#Old code [to remove]
+```{r}
+results <- readRDS("ns_tet_turnover_results/pen/turnover.rds")
+ns_treatment_turnover <- results$summary
+
+ns_long_treat_turnover <- ns_treatment_turnover |> pivot_longer(
+  cols = c("persisted","entered","exited"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+
+# Re-format comparisons
+ns_long_treat_turnover <- ns_long_treat_turnover |> unite("comparison", from_day, to_day, sep = " to ", remove = FALSE)
+
+ns_long_treat_turnover <- ns_long_treat_turnover |> unite("flock_comparison", from_flock, to_flock, sep = " to ", remove = FALSE)
+
+# Rename variables
+ns_long_treat_turnover <- ns_long_treat_turnover|> mutate(flock_comparison = case_match(flock_comparison, "Flock 1 to Flock 1" ~ "Flock 1", "Flock 1 to Flock 2" ~ "FC1:FC2", "Flock 2 to Flock 2" ~ "Flock 2", "Flock 2 to Flock 3" ~ "FC2:FC3", "Flock 3 to Flock 3" ~ "Flock 3"))
+
+ns_long_treat_turnover <- ns_long_treat_turnover|> mutate(comparison = case_match(comparison, "Day_0 to Day_07" ~ "0 to 7", "Day_07 to Day_14" ~ "7 to 14", "Day_14 to Day_21" ~ "14 to 21", "Day_21 to Day_28" ~ "21 to 28", "Day_28 to Day_35" ~ "28 to 35", "Day_35 to Day_0" ~ "35 to 0"))
+
+# Factor Levels
+ns_long_treat_turnover$flock_comparison <- factor(ns_long_treat_turnover$flock_comparison, levels = c("Flock 1","FC1:FC2","Flock 2","FC2:FC3","Flock 3"))
+ns_long_treat_turnover$comparison <- factor(ns_long_treat_turnover$comparison, levels = c("0 to 7","7 to 14","14 to 21","21 to 28","28 to 35","35 to 0"))
+```
+## Syn Results
+```{r}
+synresults <- readRDS("syn_tet_turnover_results/pen/turnover.rds")
+
+streatment_turnover <- synresults$summary
+
+slong_treat_turnover <- streatment_turnover |> pivot_longer(
+  cols = c("persisted","entered","exited"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+# Re-format comparisons
+slong_treat_turnover <- slong_treat_turnover |> unite("comparison", from_day, to_day, sep = " to ", remove = FALSE)
+
+slong_treat_turnover <- slong_treat_turnover |> unite("flock_comparison", from_flock, to_flock, sep = " to ", remove = FALSE)
+
+# Rename variables
+slong_treat_turnover <- slong_treat_turnover|> mutate(flock_comparison = case_match(flock_comparison, "Flock 1 to Flock 1" ~ "Flock 1", "Flock 1 to Flock 2" ~ "FC1:FC2", "Flock 2 to Flock 2" ~ "Flock 2", "Flock 2 to Flock 3" ~ "FC2:FC3", "Flock 3 to Flock 3" ~ "Flock 3"))
+
+slong_treat_turnover <- slong_treat_turnover|> mutate(comparison = case_match(comparison, "Day_0 to Day_07" ~ "0 to 7", "Day_07 to Day_14" ~ "7 to 14", "Day_14 to Day_21" ~ "14 to 21", "Day_21 to Day_28" ~ "21 to 28", "Day_28 to Day_35" ~ "28 to 35", "Day_35 to Day_0" ~ "35 to 0"))
+
+# Factor Levels
+slong_treat_turnover$flock_comparison <- factor(slong_treat_turnover$flock_comparison, levels = c("Flock 1","FC1:FC2","Flock 2","FC2:FC3","Flock 3"))
+slong_treat_turnover$comparison <- factor(slong_treat_turnover$comparison, levels = c("0 to 7","7 to 14","14 to 21","21 to 28","28 to 35","35 to 0"))
+
+#slong_treat_turnover <- slong_treat_turnover |> mutate(Status = case_match(Status, "entered" ~ "syn_entered","persisted" ~ "syn_persisted", "exited" ~ "syn_exited"))
+ns_long_treat_turnover$Type <- "NS"
+slong_treat_turnover$Type <- "S"
+
+long_treat_turn <- rbind(slong_treat_turnover, ns_long_treat_turnover)
+
+long_treat_turn <- long_treat_turn |> group_by(interval,treatment) |>
+  mutate(rel_turnover = Mean_features/sum(Mean_features))
+
+long_treat_turn <- long_treat_turn |> unite("day_flock_comparison", comparison, flock_comparison, sep = " ", remove = FALSE)
+
+unique(long_treat_turn$day_flock_comparison)
+long_treat_turn$day_flock_comparison <- factor(long_treat_turn$day_flock_comparison, levels = c("0 to 7 Flock 1","7 to 14 Flock 1","14 to 21 Flock 1","21 to 28 Flock 1","28 to 35 Flock 1","35 to 0 FC1:FC2","0 to 7 Flock 2","7 to 14 Flock 2","14 to 21 Flock 2","21 to 28 Flock 2","28 to 35 Flock 2","35 to 0 FC2:FC3","0 to 7 Flock 3","7 to 14 Flock 3","14 to 21 Flock 3","21 to 28 Flock 3","28 to 35 Flock 3"))
+```
+
+
+
+```{r}
+## Calculate turnover ratio: 
+comb_turnover$Turnover_ratio <- comb_turnover$exited / (comb_turnover$entered)
+comb_turnover$Persisted_ration <- comb_turnover$persisted / (comb_turnover$persisted + comb_turnover$entered + comb_turnover$exited)
+## Raw abundances rather than relative
+ggplot(comb_turnover, aes(x = day_flock_comparison, y = Turnover_ratio, fill = Type, group = Type))+
+  geom_line(aes(color = Type), size = 1.25)+
+  geom_point(aes(color = Type), size = 2)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+## Raw abundances rather than relative
+ggplot(comb_turnover, aes(x = day_flock_comparison, y = Persisted_ration, fill = Type, group = Type))+
+  geom_line(aes(color = Type), size = 1.25)+
+  geom_point(aes(color = Type), size = 2)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+ggplot(comb_turnover, aes(x = day_flock_comparison, y = persisted, fill = Type, group = Type))+
+  geom_line(aes(color = Type), size = 1.25)+
+  geom_point(aes(color = Type), size = 2)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+```
+
+```{r}
+# Make longer version of this data
+ns_long_treat_turnover <- comb_turnover |> pivot_longer(
+  cols = c("persisted","entered","exited"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+# Re-format counts to relative abundance
+long_treat_turn <- long_treat_turn |> group_by(interval,treatment) |>
+  mutate(rel_turnover = Mean_features/sum(Mean_features))
+```
+
+## Try proposed plot by Noelle: 
+```{r}
+# Area plot 
+ggplot(long_treat_turn, aes(x = day_flock_comparison, y = Mean_features, fill = Status, group = Status))+
+  geom_area(alpha = 0.8, color = "white", linewidth = 0.3, position = "fill")+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  scale_fill_okabeito()+
+  theme(strip.text.y = element_text(angle=0))
+
+# line plot 
+ggplot(long_treat_turn, aes(x = day_flock_comparison, y = rel_turnover, color = Status, group = Status))+
+  geom_line(linewidth = 1)+
+  geom_point(size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0))
+
+# Another version of the line plot
+ggplot(long_treat_turn, aes(x = day_flock_comparison, y = rel_turnover, fill = Status, linetype = Type, group = interaction(Status, Type)))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+## Raw abundances rather than relative
+ggplot(long_treat_turn, aes(x = day_flock_comparison, y = Mean_features, fill = Status, linetype = Type, group = interaction(Status, Type)))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+# Relative abundance
+ggplot(long_treat_turn, aes(x = day_flock_comparison, y = Mean_features, fill = Status))+
+  geom_bar(width=1, position = "fill", stat = "identity") +
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(axis.text.x = element_text(angle = 45, vjust = 0.8, hjust=1),
+        legend.key.size = unit(0.3, 'cm'), 
+        strip.text.y = element_text(angle=0)) + 
+  xlab("Day")+
+  ylab("Relative abundance")+
+  labs(title = "G")+
+  labs(fill="Resistance Class")+
+  scale_y_continuous(labels = scales::percent)+
+  scale_fill_okabeito()
+```
+
+
+```{r}
+# Nonsynonymous
+ggplot(ns_long_treat_turnover, aes(x = comparison, y=Status, fill = Status, group = treatment)) +
+  geom_point(aes(size = Mean_features), shape = 21, position = position_dodge(width = 1)) +
+  scale_size_continuous(range = c(1,7))+
+  theme_bw() +
+  scale_fill_okabeito() +
+  facet_grid(treatment ~ flock_comparison, scales = "free_x", space = "free_x")+
+  labs(y = "", x = "comparison", fill = "SNP Status", size = "Turnover") +
+  theme(plot.title = element_text(hjust = 0.5), axis.text.x = element_text(angle = -70))+
+  guides(fill = guide_legend(override.aes = list(size = 5)))
+
+
+## View another way: 
+ggplot(long_treat_turnover, aes(x = comparison, y=Mean_features, fill = Status))+
+  geom_col()+
+  facet_grid(treatment ~ flock_comparison, scales = "free_x", space = "free_x")+
+  scale_fill_okabeito()+
+  theme(plot.title = element_text(hjust = 0.5), axis.text.x = element_text(angle = -70))+
+  labs(y = "", x = "comparison", fill = "SNP Status")
+
+## Synonymous
+ggplot(slong_treat_turnover, aes(x = comparison, y=Status, fill = Status, group = treatment)) +
+  geom_point(aes(size = Mean_features), shape = 21, position = position_dodge(width = 1)) +
+  scale_size_continuous(range = c(1,7))+
+  theme_bw() +
+  scale_fill_okabeito() +
+  facet_grid(treatment ~ flock_comparison, scales = "free_x", space = "free_x")+
+  labs(y = "", x = "comparison", fill = "SNP Status", size = "Turnover") +
+  theme(plot.title = element_text(hjust = 0.5), axis.text.x = element_text(angle = -70))+
+  guides(fill = guide_legend(override.aes = list(size = 5)))
+
+
+## View another way: 
+ggplot(slong_treat_turnover, aes(x = comparison, y=Mean_features, fill = Status))+
+  geom_col()+
+  facet_grid(treatment ~ flock_comparison, scales = "free_x", space = "free_x")+
+  scale_fill_okabeito()+
+  theme(plot.title = element_text(hjust = 0.5), axis.text.x = element_text(angle = -70))+
+  labs(y = "", x = "comparison", fill = "SNP Status")
+```
+
+## Only entered/exited
+```{r}
+# Make longer version of this data
+ns_long_turnover <- comb_turnover |> pivot_longer(
+  cols = c("entered","exited"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+
+ggplot(ns_long_turnover, aes(x = day_flock_comparison, y = Mean_features, fill = Status, linetype = Type, group = interaction(Status, Type)))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+comb_turnover$Turnover <- comb_turnover$entered + comb_turnover$exited
+
+simp_NS_long <- comb_turnover |> group_by(day_flock_comparison,treatment,Status) |> summarise(Sum_entered <- sum(entered))
+
+ggplot(simp_NS_long, aes(x = day_flock_comparison, y = `Sum <- sum(Mean_features)`, fill = Status, group = Status))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+simp_NS_long_nostat <- comb_turnover |> group_by(day_flock_comparison,treatment,Type) |> summarise(Sum_turnover <- sum(Turnover), Sum_persisted <- sum(persisted))
+
+colnames(simp_NS_long_nostat) <- c("day_flock_comparison","treatment","Type","Sum_turnover","Sum_persisted")
+
+simp_NS_long_nostat <- simp_NS_long_nostat |> pivot_longer(
+  cols = c("Sum_turnover","Sum_persisted"),
+  names_to = "Status",
+  values_to = "Mean_features"
+)
+
+ggplot(simp_NS_long_nostat, aes(x = day_flock_comparison, y = Mean_features, fill = Status, linetype = Type, group = interaction(Status, Type)))+
+  geom_line(aes(color = Status))+
+  geom_point(aes(color = Status), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+ggplot(simp_NS_long_nostat, aes(x = day_flock_comparison, y = `Sum <- sum(Mean_features)`, fill = Type, group = Type))+
+  geom_line(aes(color = Type))+
+  geom_point(aes(color = Type), size = 1)+
+  scale_color_okabeito()+
+  facet_wrap(~treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+```
+
+## S/NS abundance
+```{r}
+# Load S/NS function 
+source("New_scripts/get_SNS_counts.R")
+# Load data 
+p_meta <- readRDS("Git_data/TET_SNP_alpha_css_meta.rds")
+p_meta <- p_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+sns_vars <- readRDS("Git_data/fSNP_mrv3_analytic_matrix.rds")
+sns_anns <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+
+# Get all SNS counts 
+#all_snps <- get_snp_counts(p_meta,sns_vars,sns_anns)
+#colnames(all_snps) <- c("Sample","PredVars","Syn_snps","Mssns_snps","Snpconf","nonsnpconf")
+#p_meta <- merge(p_meta,all_snps, by = "Sample")
+
+# Get tet SNS counts
+tet_anns <- sns_anns |> filter(Class == "Tetracyclines")
+tet_accs <- as.list(tet_anns$fSNP_annotation)
+tet_vars <- sns_vars |> filter(fSNP_annotation %in% tet_accs)
+tet_data <- get_snp_counts(p_meta,tet_vars,tet_anns)
+colnames(tet_data) <- c("Sample","Tet_PredVars","Tet_syn_snps","Tet_mssns_snps","Tet_snpconf","Tet_nonsnpconf")
+p_meta <- merge(p_meta,tet_data, by = "Sample")
+
+# Make Long data
+p_meta_long <- p_meta |> pivot_longer(
+  cols = c("Tet_syn_snps","Tet_mssns_snps"),
+  names_to = "Var_type",
+  values_to = "Feature_richness"
+)
+
+p_meta_long <- p_meta_long|> unite("day_flock", Day_txt, Flock_txt, sep = " ", remove = FALSE)
+p_meta_long$day_flock <- factor(p_meta_long$day_flock, levels = c("Day_0 Flock 1","Day_07 Flock 1","Day_14 Flock 1","Day_21 Flock 1","Day_28 Flock 1","Day_35 Flock 1","Day_0 Flock 2","Day_07 Flock 2","Day_14 Flock 2","Day_21 Flock 2","Day_28 Flock 2","Day_35 Flock 2","Day_0 Flock 3" ,"Day_07 Flock 3","Day_14 Flock 3","Day_21 Flock 3","Day_28 Flock 3","Day_35 Flock 3"))
+
+
+# plot - this looks a bit crunchy, so I will try another method
+ggplot(p_meta_long, aes(x = day_flock, y = Feature_richness, fill = Var_type, group = Var_type))+
+  geom_line(aes(color = Var_type), size = 1.25)+
+  geom_point(aes(color = Var_type), size = 2)+
+  scale_color_okabeito()+
+  facet_wrap(~Treatment, nrow = 7, strip.position = "right")+
+  theme(strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
+#
+ggplot(p_meta_long, aes(x = day_flock, y = Feature_richness, fill = Var_type, group = Var_type))+
+  geom_smooth(aes(color = Var_type), se = FALSE)+
+  geom_point(aes(color = Var_type),size = 1)+
+  labs(title = "F")+
+  xlab("Sampling Day")+
+  ylab("S/NS richness")+
+  facet_wrap(~Treatment, nrow = 7, strip.position = "right")+
+  scale_fill_okabeito()+
+  scale_color_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12),
+        strip.text.y = element_text(angle=0),
+        axis.text.x = element_text(angle = -70))
+
 ```

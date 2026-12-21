@@ -40,6 +40,7 @@ library(reshape2) #v.1.4.4
 library(see) #v.0.12.0
 library(stringr) #v.1.6.0
 library(tidyr) #v.1.3.2
+library(tibble)
 library(UpSetR) #v.1.4.0
 library(vegan) #v.2.7-2
 library(viridis) #v.0.6.5
@@ -168,6 +169,115 @@ arg_class.ps.rel.melt$class[arg_class.ps.rel.melt$Abundance < 0.05] <- "Others (
 rm(arg_css.ps,arg_css_class.ps,arg_class.ps.rel,arg_class.ps.rel.melt)
 ```
 
+### Day ARG Zero Metrics - data prep:
+```{r}
+# Prepare inputs
+arg_meta <- readRDS("Git_data/ARG_alpha_css_meta.rds")
+amr.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+amr_data <- otu_table(amr.ps)
+amr_data <- as.data.frame(amr_data)
+amr_anns <- tax_table(amr.ps)
+#amr_anns <- as.data.frame(amr_anns)
+#amr_anns <- rownames_to_column(amr_anns, var = "gene_accession")
+
+# Extract day zero data
+arg_meta0 <- arg_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+day0_samp <- as.list(arg_meta0$Sample)
+#saveRDS(arg_meta0, "New_data/day0_arg_css_meta.rds")
+day0_samp[[length(day0_samp) + 1]] <- "gene_accession"
+amr_data <- as.data.frame(amr_data)
+amr_data <- rownames_to_column(amr_data, var = "gene_accession")
+amr_data0 <- amr_data[, unlist(day0_samp)]
+amr_data0 <- amr_data0 |> relocate("gene_accession", .before = 1)
+num_cols <- sapply(amr_data0, is.numeric)
+amr_data0 <- amr_data0[rowSums(amr_data0[, num_cols], na.rm = TRUE) > 0,]
+
+# make ps object
+## convert this into an 'otu_table' format required for phyloseq
+amr_data0 <- amr_data0 |> remove_rownames() |> column_to_rownames(var = "gene_accession")
+amr_data0 <- otu_table(amr_data0, taxa_are_rows = T)
+##convert this into a 'taxonomy table' format required for phyloseq - already formatted
+#amr_anns <- tax_table(as.matrix(amr_anns))
+## convert metadata
+arg_meta0 <- arg_meta0 |> remove_rownames() |> column_to_rownames(var = "Sample")
+arg_meta0 <- sample_data(arg_meta0)
+
+## merge the annotations, the count matrix, and metadata into a phyloseq object
+amr0.ps <- merge_phyloseq(amr_data0, amr_anns, arg_meta0)
+## Set seed to make analysis reproducible 
+set.seed(123)
+saveRDS(amr0.ps,"New_data/raw_day0_AMR_PS_obj.rds")
+```
+
+## Day 0 - ARG ordination
+```{r}
+## TSS normalization
+ARG0.ps.rel <- transform_sample_counts(amr0.ps, function(x) x / sum(x) )
+## Distance
+ARG0_bray.dist <- vegdist(t(otu_table(ARG0.ps.rel)), method = "bray")
+## saveRDS(ARG0_bray.dist,"New_data/day0_ARG_bray_distances_TSS.rds")
+## Ordinate
+ARG0_bray.ord <- ordinate(ARG0.ps.rel, method = "NMDS", distance = ARG0_bray.dist, k=8, trymax=100)
+# beststress = 0.089472
+#saveRDS(ARG0_bray.ord,"New_data/day0_ARG_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(ARG.ps.rel,"Git_data/ARG_acc_PS_obj_TSS.rds")
+```
+
+## Get "Raw" (ie no filtering) Resistome data
+```{r}
+amr_data <- read.table('New_data/SNPConfirmed_AMR_analytic_matrix.csv', header=T, row.names=1, sep=',', quote = "")
+colnames(amr_data) <- gsub("X","S_", colnames(amr_data))
+colnames(amr_data) <- gsub("rare_","S_rare_", colnames(amr_data))
+colnames(amr_data) <- gsub(".","_", colnames(amr_data), fixed = TRUE)
+# convert this into an 'otu_table' format required for phyloseq
+amr_data <- otu_table(amr_data, taxa_are_rows = T)
+
+#read in gene annotations
+annotations <- read.table('New_data/megares_annotations_v3.00.csv', header=T, row.names=1, sep=",", quote = "")
+#convert this into a 'taxonomy table' format required for phyloseq
+annotations <- tax_table(as.matrix(annotations))
+
+# read in TE metadata
+amr_metadata <- arg_meta <- readRDS("Git_data/ARG_alpha_css_meta.rds")
+amr_metadata <- amr_metadata |> remove_rownames() |> column_to_rownames(var = "Sample")
+amr_metadata <- sample_data(amr_metadata, )
+
+sample_names(amr_metadata)
+# merge the annotations, the count matrix, and metadata into a phyloseq object
+amr.ps <- merge_phyloseq(amr_data, annotations, amr_metadata)
+
+saveRDS(amr.ps, "New_data/unfiltered_resistome_raw_PS.rds")
+# Set seed to make analysis reproducible 
+set.seed(123)
+
+# Normalize counts (Normalization method - start with CSS first Xia 2023) 
+arg.metaseq <- phyloseq_to_metagenomeSeq(amr.ps)
+arg_css.metaseq <- cumNorm(arg.metaseq,p=cumNormStat(arg.metaseq))
+CSS_arg_counts <- MRcounts(arg_css.metaseq, norm = TRUE)
+arg_css.ps <- merge_phyloseq(otu_table(CSS_arg_counts, taxa_are_rows = TRUE),sample_data(amr.ps),tax_table(amr.ps))
+saveRDS(arg_css.ps, "New_data/unfiltered_resistome_CSS_PS.rds")
+
+# Get relative abundance
+# Calculate Relative Abundance
+arg_css_class.ps <- tax_glom(arg_css.ps, taxrank = "class")
+#taxa_sums(snp_css_group.ps)
+arg_class.ps.rel <- transform_sample_counts(arg_css_class.ps, function(x) x / sum(x) )
+arg_class.ps.rel.melt <- psmelt(arg_class.ps.rel)     
+arg_class.ps.rel.melt <- arg_class.ps.rel.melt |>
+  group_by(class)  
+
+# Save raw relative abundance for model testing 
+saveRDS(arg_class.ps.rel.melt,"New_data/unfiltered_resistome_css_class_RelAb_melt_ungrouped.rds")
+
+# group low abundance classes for plotting
+arg_class.ps.rel.melt$class[arg_class.ps.rel.melt$Abundance < 0.05] <- "Others (<5%)"
+
+# Save grouped relative abundance for figure 
+saveRDS(arg_class.ps.rel.melt,"New_data/unfiltered_resistome_css_class_RelAb_melt_grouped.rds")
+
+```
+
 ## Figure 2: SNP-level Resistome analysis
 ### Load data: 
 ```{r, load data, include=FALSE}
@@ -261,6 +371,9 @@ SNP_bray.ord <- ordinate(SNP.ps.rel, method = "NMDS", distance = SNP_bray.dist, 
 rm(snp.ps,SNP.ps.rel,SNP_bray.dist,SNP_bray.ord,annotations,snp_data,snp_metadata)
 ```
 
+### Length normalized relative abundance
+
+
 ### Get relative abundance
 ```{r}
 # Load CSS normalized data
@@ -284,6 +397,63 @@ snp_class.ps.rel.melt$Class[snp_class.ps.rel.melt$Abundance < 0.05] <- "Others (
 # Clean environment
 rm(snp_css.ps,snp_css_class.ps,snp_class.ps.rel,snp_class.ps.rel.melt)
 ```
+
+## Get Day 0 values
+### Day ARG Zero Metrics - data prep:
+```{r}
+# Prepare inputs
+snp_meta <- readRDS("Git_data/SNP_alpha_css_meta.rds")
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+snp_data <- otu_table(snp.ps)
+snp_data <- as.data.frame(snp_data)
+snp_anns <- tax_table(snp.ps)
+#snp_anns <- as.data.frame(snp_anns)
+#snp_anns <- rownames_to_column(snp_anns, var = "gene_accession")
+
+# Extract day zero data
+snp_meta0 <- snp_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+day0_samp <- as.list(snp_meta0$Sample)
+#saveRDS(snp_meta0, "New_data/day0_snp_css_meta.rds")
+day0_samp[[length(day0_samp) + 1]] <- "SNP_accession"
+snp_data <- as.data.frame(snp_data)
+snp_data <- rownames_to_column(snp_data, var = "SNP_accession")
+snp_data0 <- snp_data[, unlist(day0_samp)]
+snp_data0 <- snp_data0 |> relocate("SNP_accession", .before = 1)
+num_cols <- sapply(snp_data0, is.numeric)
+snp_data0 <- snp_data0[rowSums(snp_data0[, num_cols], na.rm = TRUE) > 0,]
+
+# make ps object
+## convert this into an 'otu_table' format required for phyloseq
+snp_data0 <- snp_data0 |> remove_rownames() |> column_to_rownames(var = "SNP_accession")
+snp_data0 <- otu_table(snp_data0, taxa_are_rows = T)
+##convert this into a 'taxonomy table' format required for phyloseq - already formatted
+#snp_anns <- tax_table(as.matrix(snp_anns))
+## convert metadata
+snp_meta0 <- snp_meta0 |> remove_rownames() |> column_to_rownames(var = "Sample")
+snp_meta0 <- sample_data(snp_meta0)
+
+## merge the annotations, the count matrix, and metadata into a phyloseq object
+snp0.ps <- merge_phyloseq(snp_data0, snp_anns, snp_meta0)
+## Set seed to make analysis reproducible 
+set.seed(123)
+saveRDS(snp0.ps,"New_data/raw_day0_SNP_PS_obj.rds")
+```
+
+## Day 0 - ARG ordination
+```{r}
+## TSS normalization
+SNP0.ps.rel <- transform_sample_counts(snp0.ps, function(x) x / sum(x) )
+## Distance
+SNP0_bray.dist <- vegdist(t(otu_table(SNP0.ps.rel)), method = "bray")
+#saveRDS(SNP0_bray.dist,"New_data/day0_SNP_bray_distances_TSS.rds")
+## Ordinate
+SNP0_bray.ord <- ordinate(SNP0.ps.rel, method = "NMDS", distance = SNP0_bray.dist, k=8, trymax=100)
+# beststress = 0.0837
+#saveRDS(SNP0_bray.ord,"New_data/day0_SNP_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(SNP0.ps.rel,"New_data/day0_SNP_acc_PS_obj_TSS.rds")
+```
+
 
 ## Figure 3: Tetracycline level Gene and SNP resistome comparisons 
 ### Get alpha diversity and normalized counts 
@@ -389,4 +559,681 @@ Tet_bray.ord <- ordinate(TET_SNP.ps.rel, method = "NMDS", distance = TET_bray.di
 saveRDS(Tet_bray.ord,"Git_data/TET_SNP_bray_ordination_TSS.rds")
 rm(SNP.ps, TET_SNP.ps,TET_SNP.ps.rel,TET_bray.dist,Tet_bray.ord)
 ```
+
+
+#### Tetracycline-only day 0 values: 
+### Day Zero SNP Metrics - data prep:
+```{r}
+# Prepare inputs
+arg_meta <- readRDS("Git_data/TET_ARG_alpha_css_meta.rds")
+arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
+arg.ps <- subset_taxa(arg.ps, class == "Tetracyclines")
+arg_data <- otu_table(arg.ps)
+arg_data <- as.data.frame(arg_data)
+arg_anns <- tax_table(arg.ps)
+arg_anns <- as.data.frame(arg_anns)
+#arg_anns <- rownames_to_column(arg_anns, var = "SNP_accession")
+
+# Extract day zero data
+arg_meta0 <- arg_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+day0_samp <- as.list(arg_meta0$Sample)
+#saveRDS(arg_meta0, "New_data/day0_tet_arg_css_meta.rds")
+day0_samp[[length(day0_samp) + 1]] <- "ARG_accession"
+arg_data <- as.data.frame(arg_data)
+arg_data <- rownames_to_column(arg_data, var = "ARG_accession")
+arg_data0 <- arg_data[, unlist(day0_samp)]
+arg_data0 <- arg_data0 |> relocate("ARG_accession", .before = 1)
+num_cols <- sapply(arg_data0, is.numeric)
+arg_data0 <- arg_data0[rowSums(arg_data0[, num_cols], na.rm = TRUE) > 0,]
+
+# make ps object
+## convert this into an 'otu_table' format required for phyloseq
+arg_data0 <- arg_data0 |> remove_rownames() |> column_to_rownames(var = "ARG_accession")
+arg_data0 <- otu_table(arg_data0, taxa_are_rows = T)
+##convert this into a 'taxonomy table' format required for phyloseq - already formatted
+#arg_anns <- tax_table(as.matrix(arg_anns))
+## convert metadata
+arg_meta0 <- arg_meta0 |> remove_rownames() |> column_to_rownames(var = "Sample")
+arg_meta0 <- sample_data(arg_meta0)
+
+## merge the annotations, the count matrix, and metadata into a phyloseq object
+arg0.ps <- merge_phyloseq(arg_data0, arg_anns, arg_meta0)
+## Set seed to make analysis reproducible 
+set.seed(123)
+#saveRDS(arg0.ps,"New_data/raw_day0_TET_ARG_PS_obj.rds")
+```
+
+## Day 0 - ARG ordination
+```{r}
+## TSS normalization
+ARG0.ps.rel <- transform_sample_counts(arg0.ps, function(x) x / sum(x) )
+## Distance
+ARG0_bray.dist <- vegdist(t(otu_table(ARG0.ps.rel)), method = "bray")
+saveRDS(ARG0_bray.dist, "New_data/day0_TET_ARG_bray_distances_TSS.rds")
+## Ordinate
+ARG0_bray.ord <- ordinate(ARG0.ps.rel, method = "NMDS", distance = ARG0_bray.dist, k=8, trymax=100)
+# beststress = 0.0966
+#saveRDS(ARG0_bray.ord,"New_data/day0_TET_ARG_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(ARG0.ps.rel,"New_data/TET_ARG_PS_obj_TSS.rds")
+```
+
+### Day Zero SNP Metrics - data prep:
+```{r}
+# Prepare inputs
+snp_meta <- readRDS("Git_data/TET_SNP_alpha_css_meta.rds")
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+snp.ps <- subset_taxa(snp.ps, Class == "Tetracyclines")
+snp_data <- otu_table(snp.ps)
+snp_data <- as.data.frame(snp_data)
+snp_anns <- tax_table(snp.ps)
+snp_anns <- as.data.frame(snp_anns)
+#snp_anns <- rownames_to_column(snp_anns, var = "SNP_accession")
+
+# Extract day zero data
+snp_meta0 <- snp_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+# Filter one narasin-only sample that had very different ordination from the rest
+snp_meta0 <- snp_meta0 |> filter(!Sample == "S_78_01_00_S63")
+day0_samp <- as.list(snp_meta0$Sample)
+#saveRDS(snp_meta0, "New_data/day0_tet_snp_css_meta.rds")
+day0_samp[[length(day0_samp) + 1]] <- "SNP_accession"
+snp_data <- as.data.frame(snp_data)
+snp_data <- rownames_to_column(snp_data, var = "SNP_accession")
+snp_data0 <- snp_data[, unlist(day0_samp)]
+snp_data0 <- snp_data0 |> relocate("SNP_accession", .before = 1)
+num_cols <- sapply(snp_data0, is.numeric)
+snp_data0 <- snp_data0[rowSums(snp_data0[, num_cols], na.rm = TRUE) > 0,]
+
+# make ps object
+## convert this into an 'otu_table' format required for phyloseq
+snp_data0 <- snp_data0 |> remove_rownames() |> column_to_rownames(var = "SNP_accession")
+snp_data0 <- otu_table(snp_data0, taxa_are_rows = T)
+##convert this into a 'taxonomy table' format required for phyloseq - already formatted
+#snp_anns <- tax_table(as.matrix(snp_anns))
+## convert metadata
+snp_meta0 <- snp_meta0 |> remove_rownames() |> column_to_rownames(var = "Sample")
+snp_meta0 <- sample_data(snp_meta0)
+
+## merge the annotations, the count matrix, and metadata into a phyloseq object
+snp0.ps <- merge_phyloseq(snp_data0, snp_anns, snp_meta0)
+## Set seed to make analysis reproducible 
+set.seed(123)
+#saveRDS(snp0.ps,"New_data/raw_day0_TET_SNP_PS_obj.rds")
+```
+
+## Day 0 - SNP ordination
+```{r}
+## TSS normalization
+SNP0.ps.rel <- transform_sample_counts(snp0.ps, function(x) x / sum(x) )
+## Distance
+SNP0_bray.dist <- vegdist(t(otu_table(SNP0.ps.rel)), method = "bray")
+#saveRDS(SNP0_bray.dist,"New_data/day0_TET_SNP_bray_distances_TSS.rds")
+## Ordinate
+SNP0_bray.ord <- ordinate(SNP0.ps.rel, method = "NMDS", distance = SNP0_bray.dist, k=8, trymax=100)
+# beststress = 0.1108
+#saveRDS(SNP0_bray.ord,"New_data/day0_TET_SNP_bray_ordination_TSS.rds")
+# save phyloseq object: 
+#saveRDS(SNP0.ps.rel,"New_data/TET_SNP_PS_obj_TSS.rds")
+```
+
+
 ## Figure 4: Tetracycline Gene and SNP upset plots (generated in same file as figure)
+
+## Update S/NS Variant data for analysis
+```{r}
+### Load data 
+## chr name to gene header key
+sns_key <- read.csv("New_data/mrv3_header_to_IDkey.csv", header = TRUE)
+## variant outcomes
+var_out <- read.csv("New_data/poultry_variant_ann.csv")
+unique(var_out$Consequence) # six outcomes - will add this as a level of annotation
+
+## Raw SNP data
+snpraw.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+snpraw_data <- as.data.frame(otu_table(snpraw.ps))
+snpraw_data <- rownames_to_column(snpraw_data, var = "SNP_accession")
+rm(snpraw.ps)
+
+## Explore variant data 
+colnames(sns_key) <- c("Gene_accession", "CHROM")
+## Append OG gene name to var_out
+var_out <- merge(var_out,sns_key, by = "CHROM")
+## Grab the following columns: c("CHROM","POS","REF","ALT","Consequence","Gene_accession")
+sns_data <- var_out[,c("CHROM","POS","REF","ALT","Consequence","Gene_accession")]
+sns_data$ann_split <- sns_data$Gene_accession
+sns_data <- sns_data |> separate_wider_delim(Gene_accession,
+                                             delim = "|",
+                                             names = c("ACC","Type","Class","Mechanism","Group","SNP"),
+                                             too_few = "align_start"
+)
+sns_data$ACC2 <- sns_data$ACC
+sns_data <- sns_data |> separate_wider_delim(ACC2,
+                                             delim = "_",
+                                             names = c("MEG","ACC2"))
+## Merge og SNP header
+sns_data <- sns_data |> unite(col = "SNP_ann", Group,ACC2, sep = "-", remove = FALSE)
+sns_data <- sns_data |> unite(col = "SNP_ann_full",SNP_ann,REF,POS,ALT, sep = "_")
+sns_data <- sns_data |> unite(col = "SNP_accession",ACC,Type,Class,Mechanism,Group,ACC,SNP_ann_full, sep = "|", remove = FALSE)
+sns_data <- sns_data |> unite(col = "fSNP_annotation",ACC,Type,Class,Mechanism,Group,SNP,SNP_ann_full,Consequence, sep = "|", remove = FALSE)
+
+## Output data in forms that can be used later
+### Gene to SNP to fSNP (function SNP annotation) key
+genesnpkey <- sns_data[,c("ann_split","SNP_accession","fSNP_annotation")]
+colnames(genesnpkey) <- c("Gene_accession","SNP_accession","fSNP_accession")
+#saveRDS(genesnpkey, "Git_data/Gene_SNP_fSNP_key.rds")
+
+### fSNP annotations
+fsnpanns <- sns_data[,c("fSNP_annotation","Type","Class","Mechanism","Group","SNP","SNP_ann_full","Consequence")]
+## quick test
+reg_snp_anns <- read.csv("New_data/utd_ARG_SNP_annotations.csv",header=TRUE)
+reg_snp_anns$SNP <- toupper(reg_snp_anns$SNP) # new scripts convert all variants to upper
+snps_list <- as.list(fsnpanns$SNP_ann_full)
+reg_snp_anns <- reg_snp_anns |> filter(SNP %in% snps_list) # all variants accounted for
+exact_fsnp_names <- as.list(reg_snp_anns$SNP)
+exact_names <- reg_snp_anns[,c("SNP_accession","SNP")]
+#saveRDS(exact_fsnp_names,"Git_data/Exact_fSNP_names_list.rds")
+rm(reg_snp_anns, snps_list, exact_fsnp_names)
+## test done 
+colnames(exact_names) <- c("exactSNPaccession","SNP_ann_full")
+fsnpannsfull <- merge(fsnpanns,exact_names,by="SNP_ann_full")
+colnames(fsnpanns) <- c("fSNP_annotation","Type","Class","Mechanism","Group","SNP_conf","SNP","Consequence")
+# save fSNP annotation file
+#saveRDS(fsnpanns, "Git_data/fSNP_annotations_megares_3.rds")
+# save larger annotation file with conversion name 
+fsnpannsfull <- fsnpannsfull %>% relocate(SNP_ann_full, .after = SNP)
+colnames(fsnpannsfull) <- c("fSNP_annotation","Type","Class","Mechanism","Group","SNP_conf","SNP","Consequence","ogSNPaccession")
+#saveRDS(fsnpannsfull, "Git_data/FULL_fSNP_annotations_megares_3_wOGanns.rds")
+
+## Make an updated CM for the S/NS SNPs 
+oganns <- as.list(fsnpannsfull$ogSNPaccession)
+snpfilt_data <- snpraw_data |> filter(SNP_accession %in% oganns)
+fSNPtoOG <- fsnpannsfull[,c("fSNP_annotation","ogSNPaccession")]
+colnames(fSNPtoOG) <- c("fSNP_annotation","SNP_accession")
+snpfilt_data_anns <- merge(snpfilt_data,fSNPtoOG, by = "SNP_accession")
+snpfilt_data_anns <- snpfilt_data_anns %>% relocate(fSNP_annotation, .after = SNP_accession)
+snpfilt_data_anns$SNP_accession <- NULL
+#saveRDS(snpfilt_data_anns, "Git_data/fSNP_mrv3_analytic_matrix.rds")
+rm(exact_names,fsnpanns,fsnpannsfull,fSNPtoOG,genesnpkey,oganns,snpfilt_data,snpfilt_data_anns,snpraw_data,sns_data,sns_key,var_out)
+```
+
+## Make S/NS pyloseq object
+```{r}
+# count data
+fsnp_data <- readRDS("Git_data/fSNP_mrv3_analytic_matrix.rds")
+fsnp_data <- fsnp_data |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_data <- otu_table(fsnp_data, taxa_are_rows = T)
+
+# annotations
+fsnp_ann <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+fsnp_ann <- fsnp_ann |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_ann <- tax_table(as.matrix(fsnp_ann))
+
+# metadata (using snp_meta)
+fsnp_meta <- snp_meta
+fsnp_meta <- fsnp_meta |> remove_rownames() |> column_to_rownames(var = "Sample")
+fsnp_meta <- sample_data(fsnp_meta)
+
+# merge phyloseq
+fsnp.ps <- merge_phyloseq(fsnp_data, fsnp_ann, fsnp_meta)
+#saveRDS(fsnp.ps, "New_data/fSNP_ps_obj.rds")
+```
+
+## Tetracycline + NS ps object only
+```{r}
+# count data
+snp_meta <- readRDS("Git_data/TET_SNP_alpha_css_meta.rds")
+snp_meta <- snp_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+fsnp_data <- readRDS("Git_data/fSNP_mrv3_analytic_matrix.rds")
+fsnp_ann <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+fsnp_ann <- fsnp_ann |> filter(Class == "Tetracyclines" & !Consequence == "synonymous")
+tns_anns <- fsnp_ann$fSNP_annotation
+fsnp_data <- fsnp_data |> filter(fSNP_annotation %in% tns_anns)
+
+fsnp_data <- fsnp_data |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_data <- otu_table(fsnp_data, taxa_are_rows = T)
+
+# annotations
+fsnp_ann <- fsnp_ann |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_ann <- tax_table(as.matrix(fsnp_ann))
+
+# metadata (using snp_meta)
+fsnp_meta <- snp_meta
+fsnp_meta <- fsnp_meta |> remove_rownames() |> column_to_rownames(var = "Sample")
+fsnp_meta <- sample_data(fsnp_meta)
+
+# merge phyloseq
+fsnp.ps <- merge_phyloseq(fsnp_data, fsnp_ann, fsnp_meta)
+saveRDS(fsnp.ps, "New_data/Tet_NS_fSNP_ps_obj.rds")
+```
+
+## Tetracycline + NS ps object only
+```{r}
+# count data
+snp_meta <- readRDS("Git_data/TET_SNP_alpha_css_meta.rds")
+snp_meta <- snp_meta |> mutate(Treatment = case_match(Treatment, "Oxytet_High" ~ "Oxytetracycline High", "Oxytet_Low" ~ "Oxytetracycline Low", "Virginiamycin" ~ "Virginiamycin", "Control" ~ "Control", "Bambermycin" ~ "Bambermycin", "Narasin" ~ "Narasin", "Bacitracin" ~ "Bacitracin"))
+fsnp_data <- readRDS("Git_data/fSNP_mrv3_analytic_matrix.rds")
+fsnp_ann <- readRDS("Git_data/fSNP_annotations_megares_3.rds")
+fsnp_ann <- fsnp_ann |> filter(Class == "Tetracyclines" & Consequence == "synonymous")
+tns_anns <- fsnp_ann$fSNP_annotation
+fsnp_data <- fsnp_data |> filter(fSNP_annotation %in% tns_anns)
+
+fsnp_data <- fsnp_data |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_data <- otu_table(fsnp_data, taxa_are_rows = T)
+
+# annotations
+fsnp_ann <- fsnp_ann |> remove_rownames() |> column_to_rownames(var = "fSNP_annotation")
+fsnp_ann <- tax_table(as.matrix(fsnp_ann))
+
+# metadata (using snp_meta)
+fsnp_meta <- snp_meta
+fsnp_meta <- fsnp_meta |> remove_rownames() |> column_to_rownames(var = "Sample")
+fsnp_meta <- sample_data(fsnp_meta)
+
+# merge phyloseq
+fsnp.ps <- merge_phyloseq(fsnp_data, fsnp_ann, fsnp_meta)
+saveRDS(fsnp.ps, "New_data/Tet_Syn_fSNP_ps_obj.rds")
+rm(fsnp_meta,fsnp.ps,snp_meta,fsnp_ann,fsnp_data,tns_anns)
+```
+
+# Generate Turnover data: 
+## S/NS Plots
+## A turnover test:
+## New functions
+```{r}
+feature_turnover <- function(x, treatment, time, unit, visits, threshold=0,
+                             metadata=NULL, annotations=NULL, details=TRUE) {
+  if (inherits(x,"phyloseq")) {
+    metadata <- as(phyloseq::sample_data(x), "data.frame")
+    if (is.null(annotations)) {
+      tt <- phyloseq::tax_table(x, errorIfNULL=FALSE)
+      if (!is.null(tt)) annotations <- as(tt,"matrix")
+    }
+    ot <- phyloseq::otu_table(x)
+    x <- as(ot,"matrix")
+    if (!phyloseq::taxa_are_rows(ot)) x <- t(x)
+  }
+  x <- as.matrix(x)
+  valid <- function(z) length(z)>0 && !anyNA(z) && all(nzchar(trimws(z)))
+  for (ids in list(rownames(x),colnames(x),rownames(metadata))) {
+    if (!valid(ids) || anyDuplicated(ids)) stop("Provide unique, nonempty sample and feature IDs.")
+  }
+  if (!all(colnames(x) %in% rownames(metadata))) stop("Missing metadata for some samples.")
+  if (!is.numeric(x) || any(!is.finite(x)) || any(x<0))
+    stop("Use finite nonnegative abundances.")
+  if (!is.numeric(threshold) || length(threshold)!=1 || !is.finite(threshold) || threshold<0)
+    stop("Use one nonnegative detection threshold.")
+  m <- metadata[colnames(x),,drop=FALSE]
+  cols <- c(treatment,time,unit)
+  if (!all(cols %in% names(m)) || anyDuplicated(cols))
+    stop("Check metadata column names. Available columns: ", paste(names(m),collapse=", "))
+  g <- as.character(m[[treatment]])
+  v <- as.character(m[[time]])
+  u <- if (is.null(unit)) rep("Pooled",length(v)) else as.character(m[[unit]])
+  visits <- as.character(visits)
+  if (!valid(g) || !valid(v) || !valid(u)) stop("Missing grouping or visit labels.")
+  if (length(visits)<2 || !valid(visits) || anyDuplicated(visits) || !all(v %in% visits))
+    stop("Supply ordered, unique visits covering all observed labels: ",paste(unique(v),collapse=", "))
+  if (!is.null(unit) && anyDuplicated(data.frame(g,u,v)))
+    stop("Multiple samples per treatment/unit/visit. Resolve replicates before analysis.")
+  empty <- colSums(x)==0
+  if (any(empty)) warning("Excluded zero-total samples: ",paste(colnames(x)[empty],collapse=", "))
+  present <- x > threshold
+  counts <- events <- audit <- list()
+  k <- 0L
+  for (group in unique(g)) for (id in unique(u[g==group])) {
+    idx <- which(g==group & u==id & !empty)
+    sets <- lapply(visits,function(label) idx[v[idx]==label])
+    detected <- lapply(sets,function(j) rowSums(present[,j,drop=FALSE])>0)
+    for (i in seq_len(length(visits)-1L)) {
+      left <- sets[[i]]
+      right <- sets[[i+1L]]
+      key <- data.frame(treatment=group,unit=id,interval=i,from=visits[i],
+                        to=visits[i+1L],n_from=length(left),n_to=length(right),
+                        stringsAsFactors=FALSE)
+      key$paired <- length(left)>0 && length(right)>0
+      audit[[length(audit)+1L]] <- key
+      if (!key$paired) next
+      a <- detected[[i]]
+      b <- detected[[i+1L]]
+      k <- k+1L
+      counts[[k]] <- data.frame(key,previous=sum(a),current=sum(b),
+         persisted=sum(a & b),entered=sum(!a & b),exited=sum(a & !b))
+      if (details && any(a | b)) {
+        j <- which(a | b)
+        events[[length(events)+1L]] <- data.frame(key[rep(1,length(j)),,drop=FALSE],
+          feature_id=rownames(x)[j],
+          status=ifelse(a[j] & b[j],"persisted",ifelse(b[j],"entered","exited")),
+          stringsAsFactors=FALSE)
+      }
+    }
+  }
+  if (!k) stop("No adjacent visits could be compared. Check unit IDs and visit order.")
+  pairs <- do.call(rbind,counts)
+  qc <- do.call(rbind,audit)
+  if (any(!qc$paired)) warning(sum(!qc$paired)," incomplete comparisons. See audit.")
+  ev <- do.call(rbind,events)
+  if (!is.null(ev) && !is.null(annotations)) {
+    ann <- as.data.frame(annotations)
+    if (anyDuplicated(rownames(ann))) stop("Duplicate annotation IDs.")
+    ix <- match(ev$feature_id,rownames(ann))
+    if (anyNA(ix)) warning("Some features lack annotations.")
+    names(ann) <- paste0("ann_",names(ann))
+    ev <- cbind(ev,ann[ix,,drop=FALSE])
+  }
+  # Retain intervals with no pairs as NA, including groups without any pairs.
+  s <- unique(qc[c("treatment","interval","from","to")])
+  s$n_pairs <- 0L
+  metrics <- c("persisted","entered","exited")
+  for (nm in metrics) s[[nm]] <- NA_real_
+  for (i in seq_len(nrow(s))) {
+    j <- pairs$treatment==s$treatment[i] & pairs$interval==s$interval[i]
+    s$n_pairs[i] <- sum(j)
+    if (any(j)) s[i,metrics] <- colMeans(pairs[j,metrics,drop=FALSE])
+  }
+  list(summary=s,pairs=pairs,events=ev,audit=qc,pooled=is.null(unit),
+       excluded_samples=colnames(x)[empty])
+}
+
+plot_turnover <- function(result) {
+  s <- result$summary
+  groups <- unique(s$treatment)
+  old <- par(no.readonly=TRUE)
+  on.exit(par(old))
+  par(mfrow=c(min(3,length(groups)),1),mar=c(5,4.5,3,1),mgp=c(2.6,.7,0))
+  metrics <- c("persisted","entered","exited")
+  colors <- c("#294C70","#198572","#AE455D")
+  top <- max(1,unlist(s[metrics]),na.rm=TRUE)
+  for (group in groups) {
+    z <- s[s$treatment==group,,drop=FALSE]
+    labels <- paste(z$from,z$to,sep=" -> ")
+    if ("comparison" %in% names(z)) labels <- paste0(z$from," ->\n",z$to)
+    if (!result$pooled) labels <- paste0(labels,"\nn = ",z$n_pairs)
+    labels[z$n_pairs==0] <- paste0(labels[z$n_pairs==0],"\nNo comparison")
+    barplot(t(as.matrix(z[metrics])),beside=TRUE,col=colors,border=NA,
+      names.arg=labels,cex.names=.8,ylim=c(0,top*1.32),main=group,
+      ylab=if(result$pooled) "Pooled feature count" else "Mean features per unit")
+    legend("top",legend=c("Persisted","Entered","Exited"),fill=colors,
+           border=NA,bty="n",horiz=TRUE,cex=.85)
+  }
+  invisible(result)
+}
+
+save_turnover <- function(result, folder="turnover_results") {
+  dir.create(folder,recursive=TRUE,showWarnings=FALSE)
+  for (nm in c("summary","pairs","events","audit")) {
+    if (!is.null(result[[nm]]))
+      write.csv(result[[nm]],file.path(folder,paste0(nm,".csv")),row.names=FALSE)
+  }
+  saveRDS(result,file.path(folder,"turnover.rds"))
+  pdf(file.path(folder,"turnover.pdf"),width=max(9,3.5*max(result$summary$interval)),
+      height=4*min(3,length(unique(result$summary$treatment))))
+  on.exit(dev.off())
+  plot_turnover(result)
+}
+
+# Run both analyses. Days are inferred across flocks unless visits is supplied.
+# Supply the planned schedule if an entire visit is missing from all flocks.
+flock_turnover <- function(ps, treatment="Treatment", flock="Flock_txt", day="Day_txt",
+                           pen="Pen_txt", flock_order=NULL, visits=NULL, threshold=0,
+                           folder="turnover_results", details=TRUE,
+                           metadata=NULL, annotations=NULL) {
+  if (inherits(ps,"phyloseq")) {
+    metadata <- as(phyloseq::sample_data(ps),"data.frame")
+    tt <- phyloseq::tax_table(ps,errorIfNULL=FALSE)
+    if (is.null(annotations) && !is.null(tt)) annotations <- as(tt,"matrix")
+    ot <- phyloseq::otu_table(ps)
+    ps <- as(ot,"matrix")
+    if (!phyloseq::taxa_are_rows(ot)) ps <- t(ps)
+  }
+  if (!all(c(treatment,flock,day,pen) %in% names(metadata)))
+    stop("Check column names. Available: ",paste(names(metadata),collapse=", "))
+  m <- metadata[colnames(ps),,drop=FALSE]
+  for (nm in c(treatment,flock,day,pen))
+    if (anyNA(m[[nm]]) || any(!nzchar(trimws(as.character(m[[nm]])))))
+      stop("Missing metadata in ",nm)
+  if (is.null(visits)) {
+    v <- unique(as.character(m[[day]]))
+    if (!all(grepl("^Day_[0-9]+$",v))) stop("Provide visits in chronological order.")
+    visits <- v[order(as.numeric(sub("^Day_","",v)))]
+  }
+  f <- as.character(m[[flock]])
+  if (is.null(flock_order)) {
+    flock_order <- unique(f)
+    numbers <- suppressWarnings(as.numeric(sub("^.*?([0-9]+)$","\\1",flock_order,perl=TRUE)))
+    if (length(flock_order)>1 && (anyNA(numbers) || anyDuplicated(numbers)))
+      stop("Supply flock_order in chronological order.")
+    flock_order <- flock_order[order(numbers)]
+  }
+  flock_order <- as.character(flock_order)
+  if (anyDuplicated(flock_order) || !all(f %in% flock_order)) stop("Check flock_order.")
+  # A named list allows distinct schedules, e.g. list(F1=c("Day_0","Day_7"), ...).
+  schedule <- do.call(rbind,lapply(flock_order,function(label) {
+    days <- if (is.list(visits)) visits[[label]] else visits
+    if (!length(days) || anyNA(days) || anyDuplicated(days)) stop("Check visits for ",label)
+    data.frame(flock=label,day=as.character(days),stringsAsFactors=FALSE)
+  }))
+  schedule$label <- paste(schedule$flock,schedule$day,sep=" / ")
+  m$.visit <- paste(f,m[[day]],sep=" / ")
+  run <- function(id,mode) {
+    ans <- feature_turnover(ps,treatment,".visit",id,schedule$label,threshold,m,annotations,details)
+    for (nm in c("summary","pairs","audit","events")) {
+      z <- ans[[nm]]
+      if (is.null(z)) next
+      i <- z$interval
+      z$from_flock <- schedule$flock[i]
+      z$to_flock <- schedule$flock[i+1L]
+      z$from_day <- schedule$day[i]
+      z$to_day <- schedule$day[i+1L]
+      z$comparison <- ifelse(z$from_flock==z$to_flock,"within","between")
+      ans[[nm]] <- z
+    }
+    if (!is.null(folder)) save_turnover(ans,file.path(folder,mode))
+    ans
+  }
+  list(pen=run(pen,"pen"),pooled=run(NULL,"pooled"))
+}
+```
+
+## Test new features - nonysn results 
+```{r}
+tnssnp.ps <- readRDS("New_data/Tet_NS_fSNP_ps_obj.rds")
+
+results <- flock_turnover(
+  ps = tnssnp.ps,
+  treatment = "Treatment",
+  flock = "Flock_txt",
+  day = "Day_txt",
+  pen = "Pen_txt", flock_order = c("Flock 1", "Flock 2", "Flock 3"), 
+  visits = c("Day_0", "Day_07", "Day_14", "Day_21", "Day_28", "Day_35"), 
+  threshold = 0,
+  folder = "ns_tet_turnover_results"
+)
+
+tsynsnp.ps <- readRDS("New_data/Tet_Syn_fSNP_ps_obj.rds")
+
+synresults <- flock_turnover(
+  ps = tsynsnp.ps,
+  treatment = "Treatment",
+  flock = "Flock_txt",
+  day = "Day_txt",
+  pen = "Pen_txt", flock_order = c("Flock 1", "Flock 2", "Flock 3"), 
+  visits = c("Day_0", "Day_07", "Day_14", "Day_21", "Day_28", "Day_35"), 
+  threshold = 0,
+  folder = "syn_tet_turnover_results"
+)
+```
+
+## Generate DAT Inputs: 
+#### Prepare input data: 
+```{r}
+# Load Raw SNP data
+snp.ps <- readRDS("Git_data/raw_SNP_PS_obj.rds")
+# Extract count data in maaslin3 format
+snp_tet.ps <- subset_taxa(snp.ps, Class == "Tetracyclines")
+#group_tet.ps <- tax_glom(tet_snp.ps, taxrank = "group")
+snp_matrix <- as.data.frame(t(otu_table(snp_tet.ps)))
+snp_names <- as.data.frame(tax_table(snp_tet.ps))
+snp_names <- snp_names[,"SNP"]
+colnames(snp_matrix) <- snp_names
+
+# get metadata (fixed initial error, but created more errors - need to subset treatments)
+snp_meta <- as.data.frame(sample_data(snp_tet.ps))
+snp_meta <- data.frame(snp_meta)
+snp_meta$Treatment <- as.factor(snp_meta$Treatment)
+snp_meta$Flock_txt <- as.factor(snp_meta$Flock_txt)
+snp_meta$Seq_batch <- as.factor(snp_meta$Seq_batch)
+
+# Get Day Zero observations
+snp_meta_0 <- snp_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_0")
+```
+
+## Day 0 - Flock 1 
+#### Control vs. OH
+```{r}
+## Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_0[snp_meta_0$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_fig <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'Day0_Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+
+```
+
+## Flock 1 Day 35
+```{r}
+## Subset data 
+snp_meta_1_35 <- snp_meta |> filter(Flock_txt == "Flock 1" & Day_txt == "Day_35")
+
+## Control vs OH - Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_1_35[snp_meta_1_35$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_1_35 <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'D35F1/Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+```
+
+### Day 0 Flock 2 
+```{r}
+## Subset data 
+snp_meta_2_0 <- snp_meta |> filter(Flock_txt == "Flock 2" & Day_txt == "Day_0")
+
+## Control vs OH - Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_2_0[snp_meta_2_0$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_2_0 <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'D0F2/Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+```
+
+### Flock 2 Day 35
+```{r}
+## Subset data 
+snp_meta_2_35 <- snp_meta |> filter(Flock_txt == "Flock 2" & Day_txt == "Day_35")
+
+## Control vs OH - Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_2_35[snp_meta_2_35$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_2_35 <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'D35F2/Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+
+```
+
+### Flock 3 Day 0
+```{r}
+## Subset data 
+snp_meta_3_0 <- snp_meta |> filter(Flock_txt == "Flock 3" & Day_txt == "Day_0")
+
+## Control vs OH - Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_3_0[snp_meta_3_0$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_3_0 <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'D0F3/Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+
+```
+
+### Flock 3 day 35
+```{r}
+## Subset data 
+snp_meta_3_35 <- snp_meta |> filter(Flock_txt == "Flock 3" & Day_txt == "Day_35")
+
+## Control vs OH - Model
+values_to_include <- c("Control", "Oxytet_High")
+ctrl_oh_meta <- snp_meta_3_35[snp_meta_3_35$Treatment %in% values_to_include, ]
+ctrl_oh_meta$Treatment <- as.character(ctrl_oh_meta$Treatment)
+# fit function - finally had a successful run
+ctrl_oh_3_35 <- maaslin3(input_data = snp_matrix,
+                    input_metadata = ctrl_oh_meta,
+                    output = 'D35F3/Ctrl_OH',
+                    formula = '~ Treatment',
+                    normalization = 'TSS',
+                    transform = 'LOG',
+                    augment = TRUE,
+                    standardize = TRUE,
+                    max_significance = 0.1,
+                    median_comparison_abundance = TRUE,
+                    median_comparison_prevalence = FALSE,
+                    max_pngs = 100,
+                    cores = 1)
+```

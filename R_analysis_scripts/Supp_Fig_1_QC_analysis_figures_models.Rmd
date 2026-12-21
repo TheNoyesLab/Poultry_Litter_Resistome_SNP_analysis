@@ -11,6 +11,7 @@ knitr::opts_chunk$set(echo = TRUE)
 
 # Load Packages 
 ```{r, load packages, include=FALSE}
+library(car)
 library(cowplot)
 library(data.table)
 library(dplyr)
@@ -27,20 +28,24 @@ library(metagenomeSeq)
 library(mgcv)
 library(mia) # evenness
 library(microbiome)
-library(pairwiseAdonis)
+library(ggokabeito)
+#library(pairwiseAdonis)
 library(paletteer)
 library(patchwork)
+library(performance)
 library(phyloseq)
+library(see)
 library(stringr)
 library(tidyr)
 library(UpSetR)
 library(vegan)
 library(viridis)
 library(viridisLite)
-
+library(ggpubr)
+library(rstatix)
 # functions
-source("generate_fill_colors.R")
-source("fix_metadata.R")
+source("R_analysis_scripts/fix_metadata.R")
+source("New_scripts/rescale_y_brakets.R")
 ```
 
 
@@ -86,13 +91,767 @@ rm(snp.ps, snp_group.ps, snp_group.ps.rel, snp_group.dist, snp_group.ord)
 ```
 
 # Load data for plots
-```{r}
+```{r, include=FALSE}
 arg.ps <- readRDS("Git_data/raw_AMR_PS_obj.rds")
 fig_meta <- as.data.frame(as(sample_data(arg.ps),"matrix"))
 rm(arg.ps)
+
+
+fig_meta$Input_HR_reads <- as.numeric(fig_meta$Input_HR_reads)
+fig_meta$Nonhost_reads <- as.numeric(fig_meta$Nonhost_reads)
+fig_meta$Host_reads <- as.numeric(fig_meta$Host_reads)
+fig_meta$Total_seq <- as.numeric(fig_meta$Total_seq)
+fig_meta$Posttrimo2 <- fig_meta$Input_HR_reads / 2
+fig_meta$nonhost_o2 <- fig_meta$Nonhost_reads / 2
+fig_meta$Host_o_two <- fig_meta$Host_reads / 2
+
+### Resistome reads: 
+fig_meta$ARG_read_counts <- as.numeric(fig_meta$ARG_read_counts)
+fig_meta$ngless_ARG_read_counts <- as.numeric(fig_meta$ngless_ARG_read_counts)
+fig_meta$SNP_read_counts <- as.numeric(fig_meta$SNP_read_counts)
+fig_meta$Unfilt_OTR <- fig_meta$ARG_read_counts / fig_meta$Total_seq
+fig_meta$Filt_OTR <- fig_meta$ngless_ARG_read_counts / fig_meta$Total_seq
+fig_meta$SNP_OTR <- fig_meta$SNP_read_counts / fig_meta$Total_seq
+
+### Day 0 metrics
+fig_meta0 <- fig_meta |> filter(Flock_txt == "Flock 1")
+fig_meta0 <- fig_meta0 |> filter(Day_txt == "Day_0")
 ```
 
-# Plot Figures
+# Add each figure/model combination
+
+## Day 0 abundance
+```{r, F2A}
+# Main Model
+seq0_abund_mem1 <- lmer(Total_seq ~ Treatment + (1|Seq_batch), fig_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(seq0_abund_mem1,test="Chisq")
+# Model VIF
+vif(seq0_abund_mem1)
+# Model ANOVA
+Anova(seq0_abund_mem1, type = "III")
+car::Anova(seq0_abund_mem1,test="Chisq")
+# Model Summary
+summary(seq0_abund_mem1)
+# Treatment EMMeans
+seq0_abund_emm <- emmeans(seq0_abund_mem1, pairwise ~ Treatment)
+seq0_abund_emm
+r2(seq0_abund_mem1)
+icc(seq0_abund_mem1)
+#rm(seq0_abund_mem1,seq0_treat_emm)
+```
+Statistically significant differences in day 0  raw read depth were not associated with treatment group (X2 = 5.06, p = 0.535). Fixed effects explained 54.2% of variance (Rm2 = 0.542), but random effects did not explain additional variance.
+
+## Fig. 1A Day 0 raw read depth 
+```{r}
+## Prepare model outputs
+seq0_df <- as.data.frame(seq0_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Total_seq", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(fig_meta0$Total_seq) + seq(20, by = 25, length.out = n()))
+
+## Load day0 data
+QC1 <- ggplot(fig_meta0, aes(x = Treatment, y = Total_seq))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
+  ylab("Day 0 raw read counts")+
+  labs(title = "A")+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    seq0_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+QC1
+```
+
+## Fig 1.B - Raw Sequencing depth - LMEM
+```{r, F2A}
+# Main Model
+seq_mem1 <- lmer(Total_seq ~ Treatment * Flock_txt + Seq_batch + (1|Pen_txt), fig_meta) # removed , control = lmerControl(autoscale = TRUE)
+# Check model 
+drop1(seq_mem1,test="Chisq")
+# Model VIF
+vif(seq_mem1)
+# Raw Model Output
+summary(seq_mem1)
+# Model ANOVA
+Anova(seq_mem1, type = "III")
+car::Anova(seq_mem1,test="Chisq")
+# Model Summary
+summary(seq_mem1)
+# Treatment EMMeans
+seq_emm <- emmeans(seq_mem1, pairwise ~ Treatment | Flock_txt)
+seq_emm
+
+r2(seq_mem1)
+icc(seq_mem1)
+
+tbl<- table(fig_meta$Treatment, fig_meta$Pen_txt)
+print(tbl)
+prop.table(tbl,margin=1)
+
+#rm(seq_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+Statistically significant differences raw sequencing depth were associated with sequencing batch (X2 = 60.63, p < 0.0001), but not the treatment group by flock interaction (X2 = 5.94, p = 0.9192). Fixed effects explained only 15.1% of variance (Rm2 = 0.151), while variance explained due to random effect could not be calculated, likely due to coliniarity between the random effect (Pen) and treatment group, one of the key fixed effects. No staitistically significant pairwise differences were noted within fixed effects. 
+
+## Fig. 1B, All Flock Richness
+```{r}
+## Prepare model outputs
+seq_df <- as.data.frame(seq_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Total_seq", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = fig_meta, 
+    formula = Total_seq ~ Treatment,
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+seq_df <- rescale_bracket_y(seq_df, "Flock_txt", 700, 35)
+
+# Plot
+QC2 <- ggplot(fig_meta, aes(x = Flock_txt, y = Total_seq, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("Rawdepth")+
+  labs(title = "B")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    seq_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4)
+QC2
+```
+
+## Day 0 abundance
+```{r, F2A}
+# Main Model
+trim0_abund_mem1 <- lmer(Posttrimo2 ~ Treatment + (1|Seq_batch), fig_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(trim0_abund_mem1,test="Chisq")
+# Model VIF
+vif(trim0_abund_mem1)
+# Model ANOVA
+Anova(trim0_abund_mem1, type = "III")
+car::Anova(trim0_abund_mem1,test="Chisq")
+# Model Summary
+summary(trim0_abund_mem1)
+# Treatment EMMeans
+trim0_abund_emm <- emmeans(trim0_abund_mem1, pairwise ~ Treatment)
+trim0_abund_emm
+r2(trim0_abund_mem1)
+icc(trim0_abund_mem1)
+#rm(trim0_abund_mem1,trim0_treat_emm)
+```
+Statistically significant differences in day O CSS normalized ARG read depth were associated with sequencing depth (X2 = 40.92, p < 0.0001), but not treatment group (X2 = 4.46, p = 0.615). Fixed effects explained only 26.4% of variance (Rm2 = 0.264), and random effects explained an addtional 51.2% of variance (Rc2 = 0.776). 
+
+## Fig. 1E Day 0 CSS ARG read depth 
+```{r}
+## Prepare model outputs
+trim0_df <- as.data.frame(trim0_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Posttrimo2", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(fig_meta0$Total_seq) + seq(20, by = 25, length.out = n()))
+
+## Load day0 data
+QC3 <- ggplot(fig_meta0, aes(x = Treatment, y = Posttrimo2))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
+  ylab("Day 0 trimm read counts")+
+  labs(title = "C")+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    trim0_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+QC3
+```
+
+## Fig 1.D - Trimmed Sequencing depth - LMEM
+```{r, F2A}
+# Main Model
+trimseq_mem1 <- lmer(Posttrimo2 ~ Treatment * Flock_txt + Seq_batch + (1 | Pen_txt), fig_meta) # removed , control = lmerControl(autoscale = TRUE)
+# Check model 
+drop1(trimseq_mem1,test="Chisq")
+# Model VIF
+vif(trimseq_mem1)
+# Raw Model Output
+summary(trimseq_mem1)
+# Model ANOVA
+Anova(trimseq_mem1, type = "III")
+car::Anova(trimseq_mem1,test="Chisq")
+# Model Summary
+summary(trimseq_mem1)
+# Treatment EMMeans
+trimseq_emm <- emmeans(trimseq_mem1, pairwise ~ Treatment | Flock_txt)
+trimseq_emm
+
+r2(trimseq_mem1)
+icc(trimseq_mem1)
+
+tbl<- table(fig_meta$Treatment, fig_meta$Pen_txt)
+print(tbl)
+prop.table(tbl,margin=1)
+
+#rm(trimseq_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+Statistically significant differences raw sequencing depth were associated with sequencing batch (X2 = 49.35, p < 0.0001), but not the treatment group by flock interaction (X2 = 6.03, p = 0.9144). Fixed effects explained only 13.3% of variance (Rm2 = 0.133), while variance explained due to random effect could not be calculated, likely due to coliniarity between the random effect (Pen) and treatment group, one of the key fixed effects. No staitistically significant pairwise differences were noted within fixed effects. 
+
+## Fig. 1.D - Trimmed Read stats
+```{r}
+## Prepare model outputs
+trimseq_df <- as.data.frame(trimseq_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Posttrimo2", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = fig_meta, 
+    formula = Posttrimo2 ~ Treatment,
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+trimseq_df <- rescale_bracket_y(trimseq_df, "Flock_txt", 700, 35)
+
+# Plot
+QC4 <- ggplot(fig_meta, aes(x = Flock_txt, y = Posttrimo2, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("Post-trim read depth")+
+  labs(title = "D")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    trimseq_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4)
+QC4
+```
+
+
+## Fig 1.E - Non-host reads
+```{r, F2A}
+# Main Model
+nhost0_abund_mem1 <- lmer(nonhost_o2 ~ Treatment + (1|Seq_batch), fig_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(nhost0_abund_mem1,test="Chisq")
+# Model VIF
+vif(nhost0_abund_mem1)
+# Model ANOVA
+Anova(nhost0_abund_mem1, type = "III")
+car::Anova(nhost0_abund_mem1,test="Chisq")
+# Model Summary
+summary(nhost0_abund_mem1)
+# Treatment EMMeans
+nhost0_abund_emm <- emmeans(nhost0_abund_mem1, pairwise ~ Treatment)
+nhost0_abund_emm
+r2(nhost0_abund_mem1)
+icc(nhost0_abund_mem1)
+#rm(nhost_abund_mem1,nhost_treat_emm)
+```
+Statistically significant differences in day O CSS normalized ARG read depth were associated with sequencing depth (X2 = 40.92, p < 0.0001), but not treatment group (X2 = 4.46, p = 0.615). Fixed effects explained only 26.4% of variance (Rm2 = 0.264), and random effects explained an addtional 51.2% of variance (Rc2 = 0.776). 
+
+## Fig. 1E Day 0 CSS ARG read depth 
+```{r}
+## Prepare model outputs
+nhost0_df <- as.data.frame(nhost0_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "nonhost_o2", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(fig_meta0$Total_seq) + seq(20, by = 25, length.out = n()))
+
+## Load day0 data
+QC5 <- ggplot(fig_meta0, aes(x = Treatment, y = nonhost_o2))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
+  ylab("Day 0 non-host read counts")+
+  labs(title = "E")+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    nhost0_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+QC5
+```
+
+
+## Fig 1.F - Non-host reads - LMEM
+```{r, F2A}
+# Main Model
+nhost_mem1 <- lmer(nonhost_o2 ~ Treatment * Flock_txt + Seq_batch + (1 | Pen_txt), fig_meta) # removed , control = lmerControl(autoscale = TRUE)
+# Check model 
+drop1(nhost_mem1,test="Chisq")
+# Model VIF
+vif(nhost_mem1)
+# Raw Model Output
+summary(nhost_mem1)
+# Model ANOVA
+Anova(nhost_mem1, type = "III")
+car::Anova(nhost_mem1,test="Chisq")
+# Model Summary
+summary(nhost_mem1)
+# Treatment EMMeans
+nhost_emm <- emmeans(nhost_mem1, pairwise ~ Treatment | Flock_txt)
+nhost_emm
+
+r2(nhost_mem1)
+icc(nhost_mem1)
+
+tbl<- table(fig_meta$Treatment, fig_meta$Pen_txt)
+print(tbl)
+prop.table(tbl,margin=1)
+
+#rm(trimseq_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+Statistically significant differences raw sequencing depth were associated with sequencing batch (X2 = 49.35, p < 0.0001), but not the treatment group by flock interaction (X2 = 6.03, p = 0.9144). Fixed effects explained only 13.3% of variance (Rm2 = 0.133), while variance explained due to random effect could not be calculated, likely due to coliniarity between the random effect (Pen) and treatment group, one of the key fixed effects. No staitistically significant pairwise differences were noted within fixed effects. 
+
+## Fig. 1.F - Host Read stats
+```{r}
+## Prepare model outputs
+nhost_df <- as.data.frame(nhost_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "nonhost_o2", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) |> add_xy_position(
+    data = fig_meta, 
+    formula = nonhost_o2 ~ Treatment,
+    group = "Treatment",
+    x = "Flock_txt", 
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+#trimseq_df <- rescale_bracket_y(nhost_df, "Flock_txt", 700, 35)
+
+# Plot
+QC6 <- ggplot(fig_meta, aes(x = Flock_txt, y = nonhost_o2, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("Non-host read depth")+
+  labs(title = "F")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    nhost_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4)
+QC6
+```
+
+## Fig 1.E - Non-host reads
+```{r, F2A}
+# Main Model
+host0_abund_mem1 <- lmer(Host_o_two ~ Treatment + (1|Seq_batch), fig_meta0, control = lmerControl(autoscale = TRUE))
+# Check model 
+drop1(host0_abund_mem1,test="Chisq")
+# Model VIF
+vif(host0_abund_mem1)
+# Model ANOVA
+Anova(host0_abund_mem1, type = "III")
+car::Anova(host0_abund_mem1,test="Chisq")
+# Model Summary
+summary(host0_abund_mem1)
+# Treatment EMMeans
+host0_abund_emm <- emmeans(host0_abund_mem1, pairwise ~ Treatment)
+host0_abund_emm
+r2(host0_abund_mem1)
+icc(host0_abund_mem1)
+#rm(nhost_abund_mem1,nhost_treat_emm)
+```
+Statistically significant differences in day O CSS normalized ARG read depth were associated with sequencing depth (X2 = 40.92, p < 0.0001), but not treatment group (X2 = 4.46, p = 0.615). Fixed effects explained only 26.4% of variance (Rm2 = 0.264), and random effects explained an addtional 51.2% of variance (Rc2 = 0.776). 
+
+## Fig. 1E Day 0 CSS ARG read depth 
+```{r}
+## Prepare model outputs
+host0_df <- as.data.frame(host0_abund_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Host_o_two", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(fig_meta0$Total_seq) + seq(20, by = 25, length.out = n()))
+
+## Load day0 data
+QC7 <- ggplot(fig_meta0, aes(x = Treatment, y = Host_o_two))+
+  geom_boxplot(aes(fill = Treatment), alpha = 0.9, outlier.alpha = 0.25, outlier.color = "navy")+
+  xlab("Day 0")+
+  ylab("Day 0 host read counts")+
+  labs(title = "G")+
+  scale_fill_okabeito()+
+  theme(legend.position = "None", 
+        axis.text.x = element_blank(), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    host0_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 5,
+    step.increase = 0.05
+  )
+QC7
+```
+
+## Fig 1.H - Non-host reads - LMEM
+```{r, F2A}
+# Main Model
+host_mem1 <- lmer(Host_o_two ~ Treatment * Flock_txt + Seq_batch + (1 | Pen_txt), fig_meta) # removed , control = lmerControl(autoscale = TRUE)
+# Check model 
+drop1(host_mem1,test="Chisq")
+# Model VIF
+vif(host_mem1)
+# Raw Model Output
+summary(host_mem1)
+# Model ANOVA
+Anova(host_mem1, type = "III")
+car::Anova(host_mem1,test="Chisq")
+# Model Summary
+summary(host_mem1)
+# Treatment EMMeans
+host_emm <- emmeans(host_mem1, pairwise ~ Treatment | Flock_txt)
+host_emm
+
+host_flock <- emmeans(host_mem1, pairwise ~ Flock_txt)
+host_flock
+r2(host_mem1)
+icc(host_mem1)
+
+tbl<- table(fig_meta$Treatment, fig_meta$Pen_txt)
+print(tbl)
+prop.table(tbl,margin=1)
+
+#rm(trimseq_mem1,ARG_treat_emm,ARG_flock_emm)
+```
+Statistically significant differences raw sequencing depth were associated with sequencing batch (X2 = 49.35, p < 0.0001), but not the treatment group by flock interaction (X2 = 6.03, p = 0.9144). Fixed effects explained only 13.3% of variance (Rm2 = 0.133), while variance explained due to random effect could not be calculated, likely due to coliniarity between the random effect (Pen) and treatment group, one of the key fixed effects. No staitistically significant pairwise differences were noted within fixed effects. 
+
+## Fig. 1.H - Host Read stats
+```{r}
+## Prepare model outputs
+nhost_df <- as.data.frame(host_flock$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    # rstatix requires a dummy column named '.y.' matching your y-axis variable
+    .y. = "Host_o_two", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  )|> filter(p.signif != "ns") |> mutate(y.position = max(fig_meta$Host_o_two) + seq(20, by = 25, length.out = n()))
+
+#trimseq_df <- rescale_bracket_y(Host_o_two, "Flock_txt", 700, 35)
+
+# Plot
+QC8 <- ggplot(fig_meta, aes(x = Flock_txt, y = Host_o_two, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("Host read depth")+
+  labs(title = "H")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))+
+  stat_pvalue_manual(
+    nhost_df,
+    label = "p.signif",
+    tip.length = 0.02,
+    hide.ns = TRUE,
+    color = "black",
+    bracket_size = 5, 
+    label.size = 4)
+QC8
+```
+
+### ARG Read counts
+```{r}
+fig_meta <- fig_meta|> group_by(Treatment)
+
+QC9 <- ggplot(fig_meta, aes(x = SampleID))+
+  geom_point(aes(y = ARG_read_counts, color = "Raw ARG reads"))+
+  geom_point(aes(y = ngless_ARG_read_counts, color = "Single-mapping\n ARG reads"))+
+  labs(y = "Read counts", color = "Metric", title = "I")+
+  scale_color_okabeito()+
+  theme(axis.text.x = element_blank(), axis.title.x = element_blank())
+QC9
+
+summary(fig_meta$ARG_read_counts)
+sd(fig_meta$ARG_read_counts)
+
+summary(fig_meta$ngless_ARG_read_counts)
+sd(fig_meta$ngless_ARG_read_counts)
+```
+
+### ARG OTRs 
+```{r}
+QC10 <- ggplot(fig_meta, aes(x = SampleID))+
+  geom_point(aes(y = Unfilt_OTR, color = "Unfiltered %"))+
+  geom_point(aes(y = Filt_OTR, color = "Filtered %"))+
+  geom_point(aes(y = SNP_OTR, color = "SNP %"))+
+  labs(y = "% Total Reads", color = "Metric", title = "J")+
+  scale_color_okabeito()+
+  theme(axis.text.x = element_blank(), axis.title.x = element_blank())
+QC10
+
+summary(fig_meta$Unfilt_OTR)
+sd(fig_meta$Unfilt_OTR)
+
+summary(fig_meta$Filt_OTR)
+sd(fig_meta$Filt_OTR)
+
+summary(fig_meta$SNP_OTR)
+sd(fig_meta$SNP_OTR)
+```
+### ARG Reads lost: 
+
+```{r, F2A}
+fig_meta$ARG_reads_lost <- as.numeric(fig_meta$ARG_reads_lost)
+fig_meta$Perc_lost <- fig_meta$ARG_reads_lost / fig_meta$ARG_read_counts
+# Main Model
+lost_mem1 <- lmer(ARG_reads_lost ~ Treatment * Flock_txt + Seq_batch + (1 | Pen_txt), fig_meta) # removed , control = lmerControl(autoscale = TRUE)
+# Check model 
+drop1(lost_mem1,test="Chisq")
+# Model VIF
+vif(lost_mem1)
+# Raw Model Output
+summary(lost_mem1)
+# Model ANOVA
+Anova(lost_mem1, type = "III")
+car::Anova(lost_mem1,test="Chisq")
+# Model Summary
+summary(lost_mem1)
+# Treatment EMMeans
+lost_emm <- emmeans(lost_mem1, pairwise ~ Treatment | Flock_txt)
+lost_emm
+
+r2(host_mem1)
+icc(host_mem1)
+
+
+lost_df <- as.data.frame(lost_emm$contrasts) %>%
+  separate(contrast, into = c("group1", "group2"), sep = " - ") %>%
+  mutate(
+    .y. = "ARG_reads_lost", 
+    p.signif = case_when(
+      p.value < 0.001 ~ "***",
+      p.value < 0.01  ~ "**",
+      p.value < 0.05  ~ "*",
+      TRUE            ~ "ns"
+    )
+  ) 
+temp_meta <- fig_meta
+colnames(temp_meta)[colnames(temp_meta) == "Treatment"] <- "TreatGroup"
+
+
+lost_df <- lost_df |> add_xy_position(
+    data = fig_meta, 
+    formula = ARG_reads_lost ~ Treatment,
+    x = "Flock_txt", 
+    group = "Treatment",
+    dodge = 0.8,
+    step.increase = 0.02
+  ) |> filter(p.signif != "ns")
+
+#trimseq_df <- rescale_bracket_y(nhost_df, "Flock_txt", 700, 35)
+
+QC11 <- ggplot(fig_meta, aes(x = Flock_txt, y = ARG_reads_lost, fill = Treatment))+
+  geom_boxplot(position = position_dodge(width = 0.8), outlier.alpha = 0.25, outlier.color = "navy", color = scales::alpha("black", 0.9))+
+  xlab("Flock Cycle")+
+  ylab("ARG Reads Lost")+
+  labs(title = "K")+
+  scale_fill_okabeito()+
+  theme(legend.key.size = unit(0.3, 'cm'), 
+        axis.text = element_text(size = 12), 
+        axis.title = element_text(size = 12))
+QC11
+```
+
+### Relative abundance analysis
+```{r}
+### Load data
+unfilt_relab <- readRDS("New_data/unfiltered_resistome_css_class_RelAb_melt_ungrouped.rds")
+filt_relab <- readRDS("Git_data/ARG_css_class_RelAb_melt_ungrouped.rds")
+
+filt_relab$sample_Sample <- NULL
+unfilt_relab[,38:41] <- NULL
+
+filt_relab$Datatype <- "Filtered"
+unfilt_relab$Datatype <- "Unfiltered"
+
+unfilt_relabcur <- unfilt_relab[,c("Sample","class","Abundance")]
+colnames(unfilt_relabcur) <- c("Sample","class","Abundance_Unfilt")
+merged_relab <- merge(filt_relab, unfilt_relabcur, by = c("Sample","class"), all = TRUE)
+merged_relab <- merged_relab |> filter(!is.na(Abundance_Unfilt))
+merged_relab <- merged_relab |> filter(!is.na(Abundance))
+merged_relab$Abund_diff <- merged_relab$Abundance - merged_relab$Abundance_Unfilt
+
+# if Filtered abundance less than unfilt abundance, then negative result
+# if filtered abundance greater than unfilt abundance, then positive result
+range(merged_relab$Abund_diff)
+
+merged_grouped <- merged_relab |> group_by(Treatment, Flock_txt, class) |> summarise(avg_diff = mean(Abund_diff))
+
+ggplot(merged_grouped, aes(x = class, y = avg_diff, color = Flock_txt))+
+  geom_point()
+filt_merge_group <- merged_grouped |> filter(avg_diff >= 0.02 | avg_diff <= -0.02)
+changed_classes <- unique(filt_merge_group$class)
+
+filt_merge <- merged_grouped |> filter(class %in% changed_classes)
+filt_merge$class[filt_merge$class == "Drug and biocide resistance"] <- "Drug and biocide"
+
+QC12 <- ggplot(filt_merge, aes(x = Treatment, y = class, fill = avg_diff))+
+  geom_tile(color = "white")+
+  scale_fill_viridis_c(option = "cividis")+
+  theme_minimal()+
+  facet_wrap(~ Flock_txt)+
+  theme(axis.text.x = element_text(angle = -90))+
+  ggtitle("L")
+
+QC12
+
+filt_pos <- filt_merge |> filter(avg_diff > 0)
+unique(filt_pos$class)
+filt_pos |> group_by(class) |> summarise(
+  mean = mean(avg_diff),
+  sd = sd(avg_diff))
+
+filt_neg <- filt_merge |> filter(avg_diff < 0)
+unique(filt_neg$class)
+filt_neg |> group_by(class) |> summarise(
+  mean = mean(avg_diff),
+  sd = sd(avg_diff))
+```
+
+### Working composite: 
+```{r}
+mymatrix <- rbind(
+  c(1,2,2,2,9,9,9,9),
+  c(1,2,2,2,9,9,9,9),
+  c(3,4,4,4,10,10,10,10),
+  c(3,4,4,4,11,11,11,11),
+  c(5,6,6,6,11,11,11,11),
+  c(5,6,6,6,12,12,12,12),
+  c(7,8,8,8,12,12,12,12),
+  c(7,8,8,8,12,12,12,12)
+)
+
+jpeg("Supp_Fig_1.jpeg", width = 11, height = 12, units = "in", res = 1200, quality = 100)
+grid.arrange(QC1,QC2,QC3,QC4,QC5,QC6,QC7,QC8,QC9,QC10,QC11,QC12, layout_matrix = mymatrix)
+dev.off()
+
+
+grid.arrange(QC1,QC2,QC3,QC4,QC5,QC6,QC7,QC8,QC9,QC10,QC11,QC12, layout_matrix = mymatrix)
+
+ggsave("Fig6_test_composite.jpg", grid.arrange(QC1,QC2,QC3,QC4,QC5,QC6,QC7,QC8,QC9,QC10,QC11, layout_matrix = mymatrix), width = 12, height = 9, ) 
+```
+
+# Supplemental Plot Figures - exploration of batch effect
 ```{r}
 # A - raw read depth as a function of sampling day 
 fig_meta <- fig_meta |>
@@ -224,7 +983,7 @@ grid.arrange(A,B,C,D,L1,L2, layout_matrix = my_layout)
 ## Supp 1A - Linear mixed effects model to assess raw read depth 
 ```{r}
 # Main Model
-depth_mem1 <- lmer(Total_seq ~ Seq_batch + Treatment + Flock_txt + (1|Lin_day_num), fig_meta)
+depth_mem1 <- lmer(Total_seq ~ Seq_batch + Treatment * Flock_txt + (1|Lin_day_num), fig_meta)
 # Check model 
 drop1(depth_mem1,test="Chisq")
 # Model VIF
@@ -259,7 +1018,7 @@ rm(depth_mem1,depth_treat_emm,depth_flock_emm, depth_batch_emm)
 ## Supp 1B - Linear mixed effects model to assess host read depth 
 ```{r}
 # Main Model
-host_mem1 <- lmer(Host_o_two ~ Seq_batch + Treatment + Flock_txt + (1|Lin_day_num), fig_meta)
+host_mem1 <- lmer(Host_o_two ~ Seq_batch + Treatment * Flock_txt + (1|Pen_txt), fig_meta)
 # Check model 
 drop1(host_mem1,test="Chisq")
 # Model VIF
@@ -304,15 +1063,15 @@ permutest(betadisper(arggroup_bray.dist, arggroup_df$Treatment), pairwise = TRUE
 ## Flock
 permutest(betadisper(arggroup_bray.dist, arggroup_df$Flock_txt), pairwise = TRUE)
 ## Sampling Day
-permutest(betadisper(arggroup_bray.dist, arggroup_df$Lin_day_num), pairwise = TRUE)
+permutest(betadisper(arggroup_bray.dist, arggroup_df$Pen_txt), pairwise = TRUE)
 ## Seq batch
 permutest(betadisper(arggroup_bray.dist, arggroup_df$Seq_batch), pairwise = TRUE)
 
 # Full Resistome PERMANOVA Model
-adonis2(arggroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, arggroup_df)
+adonis2(arggroup_bray.dist ~ Treatment*Flock_txt + Total_seq + Pen_txt + Seq_batch, arggroup_df)
 
 # Full Resistome PERMANOVA Model with terms
-adonis2(arggroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, arggroup_df, by = "terms")
+adonis2(arggroup_bray.dist ~ Treatment*Flock_txt + Total_seq + Pen_txt + Seq_batch, arggroup_df, by = "terms")
 
 rm(arggroup.ps,arggroup_bray.dist,arggroup_df)
 ```
@@ -330,15 +1089,15 @@ permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Treatment), pairwise = TRUE
 ## Flock
 permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Flock_txt), pairwise = TRUE)
 ## Sampling Day
-permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Lin_day_num), pairwise = TRUE)
+permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Pen_txt), pairwise = TRUE)
 ## Seq batch
 permutest(betadisper(snpgroup_bray.dist, snpgroup_df$Seq_batch), pairwise = TRUE)
 
 # Full Resistome PERMANOVA Model
-adonis2(snpgroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snpgroup_df)
+adonis2(snpgroup_bray.dist ~ Treatment*Flock_txt + Total_seq + Pen_txt + Seq_batch, snpgroup_df)
 
 # Full Resistome PERMANOVA Model with terms
-adonis2(snpgroup_bray.dist ~ Treatment + Flock_txt + Lin_day_num + Seq_batch, snpgroup_df, by = "terms")
+adonis2(snpgroup_bray.dist ~ Treatment*Flock_txt + Total_seq + Pen_txt + Seq_batch, snpgroup_df, by = "terms")
 
 rm(snpgroup.ps,snpgroup_bray.dist,snpgroup_df)
 ```

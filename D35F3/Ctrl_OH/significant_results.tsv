@@ -1,0 +1,5 @@
+"feature"	"metadata"	"value"	"name"	"coef"	"null_hypothesis"	"stderr"	"pval_individual"	"qval_individual"	"pval_joint"	"qval_joint"	"error"	"model"	"N"	"N_not_zero"
+"TETK-7089_a_370_G"	"Treatment"	"Oxytet_High"	"TreatmentOxytet_High"	3.44834240984699	-1.52034166734381	0.48761528453254	0.000206952886333767	0.0429427239142566	0.000206952886333767	0.0306290271773975	NA	"abundance"	10	7
+"TETZ-7248_G_581_T"	"Treatment"	"Oxytet_High"	"TreatmentOxytet_High"	1.73324275045224	-1.52034166734381	0.451894927181443	0.000143957190782196	0.0429427239142566	0.000143957190782196	0.0306290271773975	NA	"abundance"	10	10
+"TETK-7089_a_370_G"	"Treatment"	"Oxytet_High"	"TreatmentOxytet_High"	3.41224715050226	0	2.22286903942249	0.124768007395813	0.389816824932977	0.000206952886333767	0.0306290271773975	"Prevalence association possibly induced by stronger abundance association"	"prevalence"	10	7
+"TETZ-7248_G_581_T"	"Treatment"	"Oxytet_High"	"TreatmentOxytet_High"	NA	0	NA	NA	NA	0.000143957190782196	0.0306290271773975	"All logistic values are the same"	"prevalence"	10	10

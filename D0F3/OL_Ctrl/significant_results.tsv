@@ -1,0 +1,7 @@
+"feature"	"metadata"	"value"	"name"	"coef"	"null_hypothesis"	"stderr"	"pval_individual"	"qval_individual"	"pval_joint"	"qval_joint"	"error"	"model"	"N"	"N_not_zero"
+"TETL-7094_t_1179_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	0.816035916768935	-1.3179875744253	0.33644365336701	0.000383507633076707	0.0391177785738241	0.000383507633076707	0.0269733701930617	NA	"abundance"	10	10
+"TETL-7094_t_1196_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	0.855893900909205	-1.3179875744253	0.339884885859933	0.000360242916584874	0.0391177785738241	0.000360242916584874	0.0269733701930617	NA	"abundance"	10	10
+"TETL-7094_t_1281_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	0.978301859213523	-1.3179875744253	0.358187310169715	0.000333076188652082	0.0391177785738241	0.000333076188652082	0.0269733701930617	NA	"abundance"	10	10
+"TETL-7094_t_1179_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	NA	0	NA	NA	NA	0.000383507633076707	0.0269733701930617	"All logistic values are the same"	"prevalence"	10	10
+"TETL-7094_t_1196_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	NA	0	NA	NA	NA	0.000360242916584874	0.0269733701930617	"All logistic values are the same"	"prevalence"	10	10
+"TETL-7094_t_1281_C"	"Treatment"	"Oxytet_Low"	"TreatmentOxytet_Low"	NA	0	NA	NA	NA	0.000333076188652082	0.0269733701930617	"All logistic values are the same"	"prevalence"	10	10
