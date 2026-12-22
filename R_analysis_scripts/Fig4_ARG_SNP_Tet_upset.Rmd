@@ -83,6 +83,7 @@ simp_NS_long_nostat <- comb_turnover |> pivot_longer(
   names_to = "Status",
   values_to = "Mean_features"
 )
+simp_NS_long_nostat$Status[simp_NS_long_nostat$Status == "persisted"] <- "Persistent"
 
 I <- ggplot(simp_NS_long_nostat, aes(x = day_flock_comparison, y = Mean_features, fill = Status, linetype = Type, group = interaction(Status, Type)))+
   geom_line(aes(color = Status))+
@@ -90,10 +91,10 @@ I <- ggplot(simp_NS_long_nostat, aes(x = day_flock_comparison, y = Mean_features
   scale_color_okabeito()+
   facet_wrap(~treatment, nrow = 7, strip.position = "right")+
   theme(strip.text.y = element_text(angle=0),
-        axis.text.x = element_text(angle = -60))+
-  xlab("Day by flock comparison")+
+        axis.text.x = element_text(angle = -60),
+        axis.title.x = element_blank())+
   ylab("Mean feature richness")+
-  ggtitle("A")
+  labs(linetype = "SNP Type")
 
 I
 ```
