@@ -109,9 +109,9 @@ fig_meta$Host_o_two <- fig_meta$Host_reads / 2
 fig_meta$ARG_read_counts <- as.numeric(fig_meta$ARG_read_counts)
 fig_meta$ngless_ARG_read_counts <- as.numeric(fig_meta$ngless_ARG_read_counts)
 fig_meta$SNP_read_counts <- as.numeric(fig_meta$SNP_read_counts)
-fig_meta$Unfilt_OTR <- fig_meta$ARG_read_counts / fig_meta$Total_seq
-fig_meta$Filt_OTR <- fig_meta$ngless_ARG_read_counts / fig_meta$Total_seq
-fig_meta$SNP_OTR <- fig_meta$SNP_read_counts / fig_meta$Total_seq
+fig_meta$Unfilt_OTR <- (fig_meta$ARG_read_counts / fig_meta$Total_seq)*100
+fig_meta$Filt_OTR <- (fig_meta$ngless_ARG_read_counts / fig_meta$Total_seq)*100
+fig_meta$SNP_OTR <- (fig_meta$SNP_read_counts / fig_meta$Total_seq)*100
 
 ### Day 0 metrics
 fig_meta0 <- fig_meta |> filter(Flock_txt == "Flock 1")
@@ -674,8 +674,8 @@ QC8
 fig_meta <- fig_meta|> group_by(Treatment)
 
 QC9 <- ggplot(fig_meta, aes(x = SampleID))+
-  geom_point(aes(y = ARG_read_counts, color = "Raw ARG reads"))+
-  geom_point(aes(y = ngless_ARG_read_counts, color = "Single-mapping\n ARG reads"))+
+  geom_point(aes(y = ARG_read_counts, color = "Unfiltered"))+
+  geom_point(aes(y = ngless_ARG_read_counts, color = "Filtered"))+
   labs(y = "Read counts", color = "Metric", title = "I")+
   scale_color_okabeito()+
   theme(axis.text.x = element_blank(), axis.title.x = element_blank())
@@ -691,11 +691,17 @@ sd(fig_meta$ngless_ARG_read_counts)
 ### ARG OTRs 
 ```{r}
 QC10 <- ggplot(fig_meta, aes(x = SampleID))+
-  geom_point(aes(y = Unfilt_OTR, color = "Unfiltered %"))+
-  geom_point(aes(y = Filt_OTR, color = "Filtered %"))+
   geom_point(aes(y = SNP_OTR, color = "SNP %"))+
+  geom_point(aes(y = Filt_OTR, color = "Filtered %"))+
+  geom_point(aes(y = Unfilt_OTR, color = "Unfiltered %"))+
   labs(y = "% Total Reads", color = "Metric", title = "J")+
-  scale_color_okabeito()+
+  scale_color_manual(
+    name = "Metric",
+    breaks = c("SNP %", "Filtered %", "Unfiltered %"),
+    values = c(
+      "SNP %" = "#009E73",
+      "Filtered %" = "#E69F00",
+      "Unfiltered %" = "#56B4E9"))+
   theme(axis.text.x = element_blank(), axis.title.x = element_blank())
 QC10
 
