@@ -155,6 +155,7 @@ treatment_counts <- treat_taxa_df |> group_by(Treatment) |>
   summarize_all(sum)
 treatment_counts <- as.data.frame(treatment_counts)
 rownames(treatment_counts) <- treatment_counts$Treatment
+treatment_counts$Treatment <- NULL
 t_treatment_counts <- as.data.frame(t(treatment_counts))
 threshold <- 1
 group_lev_bm <- +(t_treatment_counts >= threshold)
