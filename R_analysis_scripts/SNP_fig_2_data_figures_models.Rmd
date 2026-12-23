@@ -714,7 +714,7 @@ The overall model found no differences on day0. Model terms were also non-signif
 snp_bray.dist <- readRDS("Git_data/SNP_bray_distances_TSS.rds")
 snp.ps <- readRDS("Git_data/SNP_PS_obj_TSS.rds")
 snp_df <- as.data.frame(as(sample_data(snp.ps),"matrix"))
-
+snp_df$Total_seq <- as.numeric(snp_df$Total_seq)
 # Permutests to check dispersion of model parameters
 ## Treatment - non sig
 permutest(betadisper(snp_bray.dist, snp_df$Treatment), pairwise = TRUE)
@@ -727,7 +727,7 @@ permutest(betadisper(snp_bray.dist, snp_df$Seq_batch), pairwise = TRUE)
 #adonis2(snp_bray.dist ~ Treatment + Flock_txt + Total_seq + Lin_day_num + Seq_batch, snp_df)
 
 # Full Resistome PERMANOVA Model with terms
-adonis2(snp_bray.dist ~ Treatment * Flock_txt + Total_seq + Lin_day_num + Seq_batch, snp_df, by = "terms")
+adonis2(snp_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, snp_df, by = "terms")
 
 rm(snp.ps,snp_bray.dist,snp_df)
 ```

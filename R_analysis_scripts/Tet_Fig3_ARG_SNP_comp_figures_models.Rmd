@@ -972,6 +972,7 @@ No statistically significant differences in day 0 tetracycline accession disimil
 tetA_bray.dist <- readRDS("Git_data/TET_ARG_bray_distances_TSS.rds")
 tetA.ps <- readRDS("Git_data/TET_ARG_PS_obj_TSS.rds")
 tetA_df <- as.data.frame(as(sample_data(tetA.ps),"matrix"))
+tetA_df$Total_seq <- as.numeric(tetA_df$Total_seq)
 
 # Permutests
 ## Treatment - sig
@@ -987,7 +988,7 @@ permutest(betadisper(tetA_bray.dist, tetA_df$Seq_batch), pairwise = TRUE)
 adonis2(tetA_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, tetA_df)
 
 # Full Resistome PERMANOVA Model with terms - model with pen_txt is overfit, leaving no residual
-adonis2(tetA_bray.dist ~ Treatment * Flock_txt + Total_seq + Seq_batch, tetA_df, by = "terms")
+adonis2(tetA_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, tetA_df, by = "terms")
 
 #rm(tetA.ps,tetA_bray.dist,tetA_df)
 ```
@@ -1015,7 +1016,7 @@ At the SNP level, statistically significant differences in day 0 tetracycline va
 tetS_bray.dist <- readRDS("Git_data/TET_SNP_bray_distances_TSS.rds")
 tetS.ps <- readRDS("Git_data/TET_SNP_PS_obj_TSS.rds")
 tetS_df <- as.data.frame(as(sample_data(tetS.ps),"matrix"))
-
+tetS_df$Total_seq <- as.numeric(tetS_df$Total_seq)
 # Permutests
 ## Treatment -sig p = 0.011
 permutest(betadisper(tetS_bray.dist, tetS_df$Treatment), pairwise = TRUE)
@@ -1027,11 +1028,13 @@ permutest(betadisper(tetS_bray.dist, tetS_df$Pen_txt), pairwise = TRUE)
 permutest(betadisper(tetS_bray.dist, tetS_df$Seq_batch), pairwise = TRUE)
 
 # Full Resistome PERMANOVA Model
-adonis2(tetS_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, tetS_df)
+adonis2(tetS_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Pen_txt + Seq_batch, tetS_df)
 
 # Full Resistome PERMANOVA Model with terms - including pen overfits the model 
-adonis2(tetS_bray.dist ~  Treatment * Flock_txt + Total_seq + Seq_batch, tetS_df, by = "terms")
+adonis2(tetS_bray.dist ~  Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, tetS_df, by = "terms")
 
 rm(tetS.ps,tetS_bray.dist,tetS_df)
 ```
 Statistically significant differences in tetracycline SNP dissimilarity were associated with treatment group (R2 = 0.062, F = 22.17, p = 0.001), flock cycle (R2 = 0.041, F = 43.65 p = 0.001), and sequencing depth (R2 = 0.896, F = 3.12, p = 0.001), though all model factors displayed unequal dispersion, as at the gene level. 
+
+

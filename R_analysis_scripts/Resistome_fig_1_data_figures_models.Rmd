@@ -443,7 +443,7 @@ No statistically significant differences in dissimilarity between treatment grou
 arg_bray.dist <- readRDS("Git_data/ARG_bray_distances_TSS.rds")
 arg.ps <- readRDS("Git_data/ARG_acc_PS_obj_TSS.rds")
 arg_df <- as.data.frame(as(sample_data(arg.ps),"matrix"))
-
+arg_df$Total_seq <- as.numeric(arg_df$Total_seq)
 # Permutests
 ## Treatment - NS
 permutest(betadisper(arg_bray.dist, arg_df$Treatment), pairwise = TRUE)
@@ -458,7 +458,7 @@ permutest(betadisper(arg_bray.dist, arg_df$Seq_batch), pairwise = TRUE)
 #adonis2(arg_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, arg_df)
 
 # Full Resistome PERMANOVA Model with terms
-adonis2(arg_bray.dist ~ Treatment * Flock_txt + Total_seq + Seq_batch, arg_df, by = "terms")
+adonis2(arg_bray.dist ~ Treatment * Flock_txt + Total_seq + Pen_txt + Seq_batch, arg_df, by = "terms")
 
 #rm(arg.ps,arg_bray.dist,arg_df)
 ```
